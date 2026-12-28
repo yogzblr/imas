@@ -2,8 +2,9 @@
 
 These rules add to the repository's CLAUDE.md and are stricter where they differ.
 
-- Dependencies: Apache-2.0 or MIT only. The MPL-2.0 allowance in the root file
-  does not apply here. Ask before adding anything else. So far: standard library only.
+- Dependencies: Apache-2.0, MIT, BSD (2 and 3 clause), ISC and MPL-2.0. MPL-2.0
+  only unmodified, or with changes shared. Check transitive dependencies too.
+  Ask before adding any other licence. So far: standard library only.
 - No CGO.
 - Do not import `github.com/yogzblr/imas/internal/...`. The old code will be
   removed; copy and trim what is needed.
