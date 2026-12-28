@@ -1,0 +1,4 @@
+# local test keys, jobs and built binaries
+/demo/
+/agent
+/jobctl
