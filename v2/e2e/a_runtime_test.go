@@ -84,8 +84,17 @@ func TestAChildEnvironmentIsMinimal(t *testing.T) {
 			t.Errorf("%s reached the job", k)
 		}
 	}
-	if len(got) > 20 {
-		t.Errorf("%d variables are not a minimal environment: %v", len(got), got)
+	// Only these may exist: ours, and what the shell itself adds.
+	allowed := map[string]bool{}
+	for _, k := range strings.Fields("PATH LANG HOME TMPDIR TMP TEMP PWD SHLVL _ OLDPWD " +
+		"SYSTEMROOT WINDIR COMSPEC PATHEXT SYSTEMDRIVE PROGRAMFILES PROGRAMFILES(X86) PROGRAMW6432 PROGRAMDATA " +
+		"ALLUSERSPROFILE PROCESSOR_ARCHITECTURE NUMBER_OF_PROCESSORS OS USERPROFILE APPDATA LOCALAPPDATA PSMODULEPATH") {
+		allowed[k] = true
+	}
+	for k := range got {
+		if !allowed[k] {
+			t.Errorf("unexpected variable %s", k)
+		}
 	}
 	jobs := e.Path(filepath.Join("state", "jobs"))
 	for _, k := range []string{"TMP", "TEMP"} {
@@ -103,9 +112,15 @@ func TestAChildEnvironmentIsMinimal(t *testing.T) {
 func TestACheck3Timeout(t *testing.T) {
 	e := New(t)
 	pidFile := e.Path("pid")
+	// PowerShell can take seconds to start on a busy runner; the job must get
+	// as far as its first output before the timeout.
+	timeout := 2
+	if runtime.GOOS == "windows" {
+		timeout = 25
+	}
 	spec := shellJob(e, "slow",
 		"echo partial; sleep 60 & echo $! > '"+pidFile+"'; wait",
-		"Write-Output partial; $p = Start-Process -FilePath ping -ArgumentList '-n','60','127.0.0.1' -PassThru -WindowStyle Hidden; Set-Content -Path '"+pidFile+"' -Value $p.Id; Wait-Process -Id $p.Id", 2)
+		"Write-Output partial; $p = Start-Process -FilePath ping -ArgumentList '-n','60','127.0.0.1' -PassThru -WindowStyle Hidden; Set-Content -Path '"+pidFile+"' -Value $p.Id; Wait-Process -Id $p.Id", timeout)
 	record, _ := e.Job("-spec", spec)
 	res, _ := e.Deliver(record)
 	if res == nil || res.Status != "timed_out" || !strings.Contains(res.Body.Stdout, "partial") {
