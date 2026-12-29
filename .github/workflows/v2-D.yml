@@ -91,7 +91,7 @@ jobs:
           go-version: "1.26.x"
           cache-dependency-path: v2/go.sum
       - name: Enable WinRM over HTTPS for a local administrator
-        shell: pwsh
+        shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
           $pw = 'Aa1!' + [guid]::NewGuid().ToString('N')
@@ -102,9 +102,7 @@ jobs:
           New-ItemProperty -Path HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System -Name LocalAccountTokenFilterPolicy -Value 1 -PropertyType DWORD -Force | Out-Null
           Enable-PSRemoting -Force -SkipNetworkProfileCheck | Out-Null
           $cert = New-SelfSignedCertificate -DnsName localhost -CertStoreLocation Cert:\LocalMachine\My -NotAfter (Get-Date).AddDays(2)
-          $thumb = $cert.Thumbprint
-          winrm create "winrm/config/Listener?Address=*+Transport=HTTPS" "@{Hostname=`\"localhost`\";CertificateThumbprint=`\"$thumb`\"}"
-          if ($LASTEXITCODE -ne 0) { throw 'cannot create the HTTPS listener' }
+          New-WSManInstance -ResourceURI winrm/config/Listener -SelectorSet @{Address='*';Transport='HTTPS'} -ValueSet @{Hostname='localhost';CertificateThumbprint=$cert.Thumbprint} | Out-Null
           winrm set winrm/config/service/auth '@{Basic="true"}' | Out-Null
           winrm set winrm/config/service '@{AllowUnencrypted="false"}' | Out-Null
           New-NetFirewallRule -DisplayName imas-winrm-https -Direction Inbound -LocalPort 5986 -Protocol TCP -Action Allow | Out-Null
@@ -118,6 +116,6 @@ jobs:
             "IMAS_TEST_WINRM_USER=imasd",
             "IMAS_TEST_WINRM_PASSWORD=$pw",
             "IMAS_TEST_WINRM_CA=$ca"
-          ) | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          ) | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding ascii
       - name: Test
         run: CGO_ENABLED=0 go test -count=1 -v ./internal/appdeploy/remote/...
