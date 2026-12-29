@@ -193,3 +193,39 @@ func TestRealWinRM(t *testing.T) {
 		t.Fatalf("cancel left a task or a directory: %q %v", out, err)
 	}
 }
+
+// TestRealWinRMStdin checks how stdin reaches a command over WinRM, which the
+// upload and the become flow depend on. Each case has its own short deadline.
+func TestRealWinRMStdin(t *testing.T) {
+	e := realEnv(t, "IMAS_REQUIRE_REAL_WINRM", "IMAS_TEST_WINRM_HOST", "IMAS_TEST_WINRM_USER", "IMAS_TEST_WINRM_PASSWORD", "IMAS_TEST_WINRM_CA")
+	a := winrmArgs{User: e["IMAS_TEST_WINRM_USER"], Password: e["IMAS_TEST_WINRM_PASSWORD"], Auth: "ntlm"}
+	if err := a.normalize(); err != nil {
+		t.Fatal(err)
+	}
+	ca, err := os.ReadFile(e["IMAS_TEST_WINRM_CA"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := a.client(ca, e["IMAS_TEST_WINRM_HOST"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &winrmRun{do: clientDo(c)}
+	for name, tc := range map[string]struct{ line, stdin, want string }{
+		"findstr":    {`findstr.exe ".*"`, "abc\r\n", "abc"},
+		"readline":   {psLine(`$x=[Console]::In.ReadLine(); Write-Output "got:$x"`), "abc\r\n", "got:abc"},
+		"readtoend":  {psLine(`$x=[Console]::In.ReadToEnd(); Write-Output "got:$($x.Trim())"`), "abc\r\n", "got:abc"},
+		"input":      {psLine(`$x=@($input) -join ''; Write-Output "got:$x"`), "abc\r\n", "got:abc"},
+		"readline-2": {psLine(`$a=[Console]::In.ReadLine(); $b=[Console]::In.ReadLine(); Write-Output "got:$a$b"`), "a\r\nb\r\n", "got:ab"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+			defer cancel()
+			out, errOut, code, err := r.exec(ctx, tc.line, tc.stdin)
+			t.Logf("out=%q err=%q code=%d error=%v", out, cleanCLIXML(errOut), code, err)
+			if err != nil || !strings.Contains(out, tc.want) {
+				t.Fail()
+			}
+		})
+	}
+}
