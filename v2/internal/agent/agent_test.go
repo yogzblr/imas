@@ -29,6 +29,7 @@ type fixture struct {
 	agentPub  ed25519.PublicKey
 	ran       int
 	executorF Executor
+	runner    *Runner
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -58,6 +59,7 @@ func newFixture(t *testing.T) *fixture {
 		f.ran++
 		return actions.Run(ctx, r), nil
 	}
+	f.runner = NewRunner(f.c, f.executorF, nil)
 	return f
 }
 
@@ -71,7 +73,8 @@ func (f *fixture) record(t *testing.T, payload string) []byte {
 }
 
 func (f *fixture) run(rec []byte) ([]byte, error) {
-	return Run(context.Background(), f.c, rec, f.executorF, time.Now)
+	f.runner.Config, f.runner.Exec = f.c, f.executorF
+	return f.runner.Handle(context.Background(), rec, "")
 }
 
 const echo = `{"action":"shell","with":{"command":"echo hello; echo oops >&2; exit 3"}}`
@@ -137,7 +140,7 @@ func TestRefused(t *testing.T) {
 }
 
 func TestFailsClosed(t *testing.T) {
-	user := "nobody"
+	user := "no-such-user-imas"
 	for name, set := range map[string]func(*fixture){
 		"run_as":      func(f *fixture) { f.job.Policy.RunAs = &user },
 		"not allowed": func(f *fixture) { f.c.AllowedActions = nil },
@@ -195,14 +198,10 @@ func TestUnbuiltFails(t *testing.T) {
 		"run_sql":   {"action", `{"action":"run_sql","with":{"dsn":"d","query":"q"}}`},
 		"goss":      {"action", `{"action":"goss","with":{"gossfile":"x"}}`},
 		"appdeploy": {"appdeploy", `{"mode":"run","bundle":{"inline":"eA=="},"sha256":"` + sha + `"}`},
-		"cancel":    {"cancel", `{}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
 			f.job.Type = tc.typ
-			if tc.typ == "cancel" {
-				f.job.Lane, f.job.Target = "control", &envelope.Target{JobID: "j-abcdefgh00000000", Attempt: 1}
-			}
 			f.c.AllowedActions = []string{"http", "run_sql", "goss", "appdeploy"}
 			out, err := f.run(f.record(t, tc.payload))
 			if err != nil {

@@ -11,7 +11,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 
 	"github.com/yogzblr/imas/v2/internal/settings"
@@ -58,13 +57,8 @@ var collectorNames = []string{"fluent-bit", "otel-collector", "alloy"}
 // LoadConfig reads the file and refuses one that others can read or write.
 func LoadConfig(path string) (Config, error) {
 	var c Config
-	info, err := os.Stat(path)
-	if err != nil {
+	if err := checkPrivate(path); err != nil {
 		return c, err
-	}
-	// Windows access lists are stream A's work (step 2).
-	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
-		return c, fmt.Errorf("%s holds private keys: set its mode to 0600", path)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {

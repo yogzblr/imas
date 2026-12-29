@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"os/exec"
 	"time"
 )
@@ -12,6 +13,8 @@ type shellArgs struct {
 	Command string            `json:"command"`
 	Dir     string            `json:"dir"`
 	Env     map[string]string `json:"env"`
+	// Shell selects powershell or cmd on Windows; it is refused elsewhere.
+	Shell string `json:"shell"`
 }
 
 // limited keeps the first limit bytes and drops the rest.
@@ -33,6 +36,10 @@ func (l *limited) Write(p []byte) (int, error) {
 
 func init() { Register("shell", shell) }
 
+// shell runs a command and returns what it wrote. When ctx ends it kills the
+// command and everything it started, and still returns the output so far.
+// The command's environment is this process's, which the agent has already
+// reduced to a minimal one (agent.ChildEnv), plus the job's own `env`.
 func shell(ctx context.Context, req Request) Response {
 	var a shellArgs
 	if err := Decode(req.With, &a); err != nil {
@@ -41,9 +48,15 @@ func shell(ctx context.Context, req Request) Response {
 	if a.Command == "" {
 		return Response{ExitCode: -1, Error: "shell: command is empty"}
 	}
-	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", a.Command)
+	cmd, err := command(a)
+	if err != nil {
+		return Response{ExitCode: -1, Error: "shell: " + err.Error()}
+	}
 	cmd.Dir = a.Dir
-	cmd.Env = cmd.Environ()
+	if cmd.Dir == "" {
+		cmd.Dir = req.Job.Dir
+	}
+	cmd.Env = os.Environ()
 	for k, v := range a.Env {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
@@ -51,9 +64,28 @@ func shell(ctx context.Context, req Request) Response {
 	cmd.Stdout, cmd.Stderr = out, errOut
 	// Do not wait for ever on a background process that holds the pipes.
 	cmd.WaitDelay = 2 * time.Second
+	tree := prepare(cmd)
 
-	err := cmd.Run()
-	r := Response{Stdout: out.buf.String(), Stderr: errOut.buf.String(), Truncated: out.cut || errOut.cut}
+	r := Response{}
+	if err := cmd.Start(); err != nil {
+		return Response{ExitCode: -1, Error: "shell: " + err.Error()}
+	}
+	defer tree.close()
+	if err := tree.attach(cmd); err != nil {
+		tree.kill()
+		_ = cmd.Wait()
+		return Response{ExitCode: -1, Error: "shell: " + err.Error()}
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err = <-done:
+	case <-ctx.Done():
+		tree.kill()
+		err = <-done
+	}
+	tree.kill() // background processes the command left behind
+	r.Stdout, r.Stderr, r.Truncated = out.buf.String(), errOut.buf.String(), out.cut || errOut.cut
 	var exit *exec.ExitError
 	switch {
 	case err == nil, errors.Is(err, exec.ErrWaitDelay):
