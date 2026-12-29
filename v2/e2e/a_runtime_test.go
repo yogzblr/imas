@@ -64,9 +64,11 @@ func readPID(t *testing.T, path string) int {
 // agent's own variables do not pass through, and temporary files go to the
 // job's directory.
 func TestAChildEnvironmentIsMinimal(t *testing.T) {
+	// Build first: New runs "go build", which may need to download modules and
+	// cannot do that through the broken proxy set below.
+	e := New(t)
 	t.Setenv("IMAS_LEAK_TEST", "hunter2")
 	t.Setenv("HTTPS_PROXY", "http://proxy.invalid:3128")
-	e := New(t)
 	spec := shellJob(e, "env", "env", `Get-ChildItem Env: | ForEach-Object { $_.Name + '=' + $_.Value }`, 30)
 	record, _ := e.Job("-spec", spec)
 	res, _ := e.Deliver(record)
