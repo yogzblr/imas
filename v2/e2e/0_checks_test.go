@@ -95,26 +95,22 @@ func TestCheck4Allowlist(t *testing.T) {
 	}
 }
 
-// The control lane takes a cancel job; until step 9 it reports failure.
-func TestCancelIsAcceptedAndNotBuilt(t *testing.T) {
+// Check 1: a cancel of a job that is not running reports failed, not_running.
+func TestCancelOfNothingRunningFails(t *testing.T) {
 	e := New(t)
 	spec := e.Write("cancel.yaml", "type: cancel\ntarget: {job_id: j-abcdefgh00000000, attempt: 1}\npayload: {}\n")
 	record, _ := e.Job("-spec", spec)
 	res, _ := e.Deliver(record)
-	if res == nil || res.Type != "cancel" || res.Status == "succeeded" {
+	if res == nil || res.Type != "cancel" || res.Status != "failed" || res.Reason == nil || *res.Reason != "not_running" {
 		t.Fatalf("%+v", res)
 	}
 }
 
-// The updater's check of a staged agent. The child is not built on Windows
-// until step 2, so there it must fail.
+// The updater's check of a staged agent.
 func TestSelftestAndVersion(t *testing.T) {
 	e := New(t)
 	out, log, err := e.Run(e.Agent, "selftest", "-config", e.Path("agent.json"))
-	switch {
-	case err == nil && strings.TrimSpace(out) == "ok":
-	case runtime.GOOS == "windows" && strings.Contains(log, "not supported yet"):
-	default:
+	if err != nil || strings.TrimSpace(out) != "ok" {
 		t.Fatalf("%v: %s%s", err, out, log)
 	}
 	if strings.TrimSpace(e.MustRun(e.Agent, "version")) == "" {
