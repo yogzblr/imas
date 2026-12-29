@@ -109,6 +109,16 @@ jobs:
           Set-Item WSMan:\localhost\Service\AllowUnencrypted -Value $false
           New-NetFirewallRule -DisplayName imas-winrm-https -Direction Inbound -LocalPort 5986 -Protocol TCP -Action Allow | Out-Null
           Restart-Service WinRM
+          # A freshly configured WinRM can answer "Class not registered" for a while.
+          # Run a remote command until it works, so the tests start on a warm service.
+          $cred = New-Object System.Management.Automation.PSCredential('imasd', (ConvertTo-SecureString $pw -AsPlainText -Force))
+          $so = New-PSSessionOption -SkipCACheck -SkipCNCheck
+          $ok = $false
+          foreach ($i in 1..20) {
+            try { Invoke-Command -ComputerName localhost -UseSSL -Credential $cred -SessionOption $so -ScriptBlock { 1 } -ErrorAction Stop | Out-Null; $ok = $true; break }
+            catch { Write-Host "warm-up $i : $($_.Exception.Message)"; Start-Sleep -Seconds 5 }
+          }
+          if (-not $ok) { throw 'WinRM did not come up' }
           $ca = Join-Path $env:RUNNER_TEMP 'winrm-ca.pem'
           $b64 = [Convert]::ToBase64String($cert.RawData, 'InsertLineBreaks')
           "-----BEGIN CERTIFICATE-----`n$b64`n-----END CERTIFICATE-----`n" | Set-Content -Path $ca -Encoding ascii -NoNewline
