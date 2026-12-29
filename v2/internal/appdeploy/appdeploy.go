@@ -105,7 +105,10 @@ func RunPayload(ctx context.Context, p Payload, job actions.Job, log *joblog.Log
 func minimalEnv(tmp string) []string {
 	keep := []string{"PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TZ"}
 	if runtime.GOOS == "windows" {
-		keep = []string{"PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "USERPROFILE", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "COMPUTERNAME", "USERNAME"}
+		keep = []string{"PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "USERPROFILE", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "COMPUTERNAME", "USERNAME",
+			// Without it every PowerShell step rebuilds its module cache
+			// (see agent.ChildEnv).
+			"PSMODULEANALYSISCACHEPATH"}
 	}
 	var env []string
 	for _, k := range keep {
