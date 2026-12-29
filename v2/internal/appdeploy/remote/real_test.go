@@ -211,6 +211,18 @@ func TestRealWinRMStdin(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := &winrmRun{do: clientDo(c)}
+	defer func(old string) { winrmPollTimeout = old }(winrmPollTimeout)
+	for _, op := range []string{"PT3S", "PT5S", "PT10S", "PT30S"} {
+		winrmPollTimeout = op
+		c, err := a.client(ca, e["IMAS_TEST_WINRM_HOST"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		out, errOut, code, err := (&winrmRun{do: clientDo(c)}).exec(ctx, psLine(`$x=[Console]::In.ReadLine(); Write-Output "got:$x"`), "abc\r\n")
+		cancel()
+		t.Logf("poll %s: out=%q err=%q code=%d error=%v", op, out, cleanCLIXML(errOut), code, err)
+	}
 	for name, tc := range map[string]struct{ line, stdin, want string }{
 		"findstr":    {`findstr.exe ".*"`, "abc\r\n", "abc"},
 		"readline":   {psLine(`$x=[Console]::In.ReadLine(); Write-Output "got:$x"`), "abc\r\n", "got:abc"},

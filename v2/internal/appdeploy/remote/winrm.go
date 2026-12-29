@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -52,7 +53,7 @@ type winrmUpload struct {
 // characters encoded is uploaded and run from a file.
 const maxEncodedLine = 6000
 
-const winrmPollTimeout = "PT3S"
+var winrmPollTimeout = "PT3S"
 
 type winrmAction struct{}
 
@@ -270,7 +271,7 @@ func clientDo(c *winrm.Client) func(context.Context, string, string) (string, st
 			in = strings.NewReader(stdin)
 		}
 		code, err := c.RunWithContextWithInput(ctx, line, &stdout, &stderr, in)
-		return stdout.String(), stderr.String(), code, err
+		return stdout.String(), stderr.String(), code, withFault(err)
 	}
 }
 
@@ -354,4 +355,19 @@ func (r *winrmRun) putBytes(ctx context.Context, dest string, data []byte, chunk
 		}
 	}
 	return nil
+}
+
+var faultMessage = regexp.MustCompile(`(?s)<f:Message>(.*?)</f:Message>|<s:Text[^>]*>(.*?)</s:Text>`)
+
+// withFault adds the server's own explanation to a SOAP fault, which the
+// library reduces to "received error response".
+func withFault(err error) error {
+	var ex *winrm.ExecuteCommandError
+	if !errors.As(err, &ex) {
+		return err
+	}
+	if m := faultMessage.FindStringSubmatch(ex.Body); m != nil {
+		return fmt.Errorf("%w: %s", err, tail(strings.Join(strings.Fields(m[1]+m[2]), " "), 300))
+	}
+	return err
 }
