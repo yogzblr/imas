@@ -1,0 +1,21 @@
+# A goss file can run commands: the agent allows "goss" by name only.
+type: action
+timeout_seconds: 120
+payload:
+  action: goss
+  with:
+    gossfile: |
+      file:
+        {{ .Vars.hosts }}:
+          exists: true
+          filetype: file
+      port:
+        tcp:22:
+          listening: true
+      command:
+        kernel:
+          exec: uname -s
+          exit-status: 0
+          stdout: [Linux]
+    vars:
+      hosts: /etc/hosts

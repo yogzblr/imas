@@ -1,0 +1,16 @@
+# Windows: see v2/docs/B.md for the goss resource types tested there.
+type: action
+timeout_seconds: 120
+payload:
+  action: goss
+  with:
+    gossfile: |
+      file:
+        '{{ .Vars.root }}':
+          exists: true
+      command:
+        ver:
+          exec: ver
+          exit-status: 0
+    vars:
+      root: 'C:\Windows'
