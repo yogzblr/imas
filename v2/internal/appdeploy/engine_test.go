@@ -69,7 +69,7 @@ func resetRec() {
 
 func str(w map[string]any, k string) string { s, _ := w[k].(string); return s }
 
-var testAllowed = []string{"t-echo", "t-fail", "t-flaky", "t-block", "t-conc", "t-plan", "t-strict", "t-sleep"}
+var testAllowed = []string{"t-echo", "t-fail", "t-flaky", "t-block", "t-conc", "t-plan", "t-strict", "t-sleep", "t-failwhen"}
 
 func init() {
 	registry.Register("t-echo", fake{run: func(_ context.Context, _ registry.Env, w map[string]any) (registry.Output, error) {
@@ -93,6 +93,19 @@ func init() {
 		return registry.Output{Stdout: fmt.Sprint(n)}, nil
 	}})
 	// t-block waits for the context to end.
+	// t-failwhen fails only once the job "slow" is blocked, so the test does not
+	// depend on which goroutine the scheduler runs first.
+	registry.Register("t-failwhen", fake{run: func(ctx context.Context, _ registry.Env, w map[string]any) (registry.Output, error) {
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(2 * time.Millisecond) {
+			rec.mu.Lock()
+			ready := slices.Contains(rec.events, "block:"+str(w, "after"))
+			rec.mu.Unlock()
+			if ready {
+				return registry.Output{}, errors.New("boom")
+			}
+		}
+		return registry.Output{}, errors.New("the other job never started")
+	}})
 	registry.Register("t-block", fake{run: func(ctx context.Context, _ registry.Env, w map[string]any) (registry.Output, error) {
 		record("block:" + str(w, "id"))
 		<-ctx.Done()
@@ -398,7 +411,7 @@ func TestFailedJobStopsNextLayerAndCancelsSiblings(t *testing.T) {
 	wf := `
 name: f
 jobs:
-  - {name: bad, steps: [{name: s, uses: t-fail, with: {id: bad}}]}
+  - {name: bad, steps: [{name: s, uses: t-failwhen, with: {after: slow}}]}
   - {name: slow, steps: [{name: s, uses: t-block, with: {id: slow}}, {name: next, uses: t-echo, with: {text: no}}]}
   - {name: later, needs: [bad, slow], steps: [{name: s, uses: t-echo, with: {text: later}}]}
 `
