@@ -10,6 +10,7 @@ on:
     paths:
       - "v2/internal/appdeploy/kube/**"
       - "v2/internal/appdeploy/registry/**"
+      - "v2/e2e/I_kube_test.go"
       - ".github/workflows/v2-E.yml"
   pull_request:
     branches: [main, v2-agent]
@@ -80,6 +81,8 @@ jobs:
           echo "IMAS_TEST_KUBECONFIG=$RUNNER_TEMP/kubeconfig" >>"$GITHUB_ENV"
       - name: go test against the cluster
         run: CGO_ENABLED=0 go test -count=1 -v -timeout 20m -run 'TestKind$' ./internal/appdeploy/kube/
+      - name: The same cluster, through real agent jobs
+        run: CGO_ENABLED=0 go test -count=1 -v -timeout 20m -run TestIKube ./e2e
       - name: Cluster state on failure
         if: failure()
         run: |

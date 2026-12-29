@@ -9,10 +9,10 @@ name: v2 stream D (remote appdeploy actions)
 on:
   push:
     branches: [main, v2-agent, "v2/**", "claude/**"]
-    paths: ["v2/internal/appdeploy/remote/**", ".github/workflows/v2-D.yml"]
+    paths: ["v2/internal/appdeploy/remote/**", "v2/e2e/I_remote_test.go", ".github/workflows/v2-D.yml"]
   pull_request:
     branches: [main, v2-agent]
-    paths: ["v2/internal/appdeploy/remote/**", ".github/workflows/v2-D.yml"]
+    paths: ["v2/internal/appdeploy/remote/**", "v2/e2e/I_remote_test.go", ".github/workflows/v2-D.yml"]
 
 permissions:
   contents: read
@@ -79,6 +79,8 @@ jobs:
           } >>"$GITHUB_ENV"
       - name: Test
         run: CGO_ENABLED=1 go test -race -count=1 -v ./internal/appdeploy/remote/...
+      - name: The same servers, through real agent jobs
+        run: CGO_ENABLED=0 go test -count=1 -v -run TestIRemote ./e2e
 
   windows:
     name: winrm, become and windows_shell on the runner (windows)
@@ -131,3 +133,5 @@ jobs:
           ) | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding ascii
       - name: Test
         run: CGO_ENABLED=0 go test -count=1 -v ./internal/appdeploy/remote/...
+      - name: The same servers, through real agent jobs
+        run: CGO_ENABLED=0 go test -count=1 -v -run TestIRemote ./e2e

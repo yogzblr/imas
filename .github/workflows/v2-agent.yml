@@ -43,6 +43,13 @@ jobs:
           sudo systemctl start postgresql
           sudo -u postgres psql -c "ALTER USER postgres PASSWORD 'ci'"
           echo "IMAS_TEST_POSTGRES_DSN=postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable" >>"$GITHUB_ENV"
+      # The runner also ships MySQL. A repository secret, if set, wins.
+      - name: Start MySQL (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo systemctl start mysql
+          mysql -uroot -proot -e 'CREATE DATABASE imas'
+          echo "IMAS_TEST_MYSQL_DSN=${IMAS_TEST_MYSQL_DSN:-root:root@tcp(127.0.0.1:3306)/imas}" >>"$GITHUB_ENV"
       - name: Start PostgreSQL (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
