@@ -53,10 +53,10 @@ func TestPassAndFail(t *testing.T) {
 	vars := map[string]any{"present": present, "absent": filepath.Join(dir, "absent.txt")}
 	res, s := run(t, `
 file:
-  "{{ .Vars.present }}":
+  '{{ .Vars.present }}':
     exists: true
     contains: [hello]
-  "{{ .Vars.absent }}":
+  '{{ .Vars.absent }}':
     exists: false
 `, vars)
 	if !res.Passed || s.Summary.Tests != 3 || s.Summary.Failed != 0 {
@@ -65,9 +65,9 @@ file:
 
 	res, s = run(t, `
 file:
-  "{{ .Vars.absent }}":
+  '{{ .Vars.absent }}':
     exists: true
-  "{{ .Vars.present }}":
+  '{{ .Vars.present }}':
     exists: true
 `, vars)
 	if res.Passed || s.Summary.Failed == 0 || s.Summary.Tests == 0 {
@@ -204,8 +204,9 @@ func TestResourceTypes(t *testing.T) {
 	if g, err := user.LookupGroupId(me.Gid); err == nil {
 		group = g.Name
 	}
+	procName := filepath.Base(exe) // Windows process names keep the .exe
 	vars := map[string]any{"exe": exe, "echo": echo, "exit3": exit3, "port": port, "url": srv.URL,
-		"proc": strings.TrimSuffix(filepath.Base(exe), ".exe"), "user": me.Username, "group": group, "iface": iface}
+		"proc": procName, "user": me.Username, "group": group, "iface": iface}
 	if runtime.GOOS == "windows" {
 		vars["user"] = strings.TrimPrefix(me.Username, me.Username[:strings.LastIndex(me.Username, `\`)+1])
 	}
@@ -214,10 +215,36 @@ func TestResourceTypes(t *testing.T) {
 			if c.name == "kernel-param" && runtime.GOOS != "linux" {
 				t.Skip("kernel parameters are a Linux resource")
 			}
+			if c.name == "port" && runtime.GOOS == "windows" {
+				// goss finds no listener on Windows, so the type is refused.
+				_, err := Run(context.Background(), Args{Gossfile: c.file, Vars: vars})
+				if err == nil || !strings.Contains(err.Error(), "not supported on windows") {
+					t.Fatalf("port on windows: %v", err)
+				}
+				return
+			}
 			res, s := run(t, c.file, vars)
 			if !res.Passed {
 				t.Errorf("%s on %s: %d of %d failed\n%s", c.name, runtime.GOOS, s.Summary.Failed, s.Summary.Tests, res.Report)
 			}
 		})
+	}
+}
+
+func TestCheckSupported(t *testing.T) {
+	file := "{{ .Vars.t }}:\n  x:\n    y: 1\n"
+	for _, c := range []struct {
+		goos, t string
+		refused bool
+	}{
+		{"windows", "port", true}, {"windows", "package", true}, {"windows", "service", true},
+		{"windows", "mount", true}, {"windows", "kernel-param", true},
+		{"windows", "file", false}, {"windows", "command", false}, {"windows", "process", false},
+		{"linux", "port", false}, {"linux", "service", false},
+	} {
+		err := checkSupported(c.goos, file, `{"t":"`+c.t+`"}`)
+		if (err != nil) != c.refused {
+			t.Errorf("%s %s: err = %v", c.goos, c.t, err)
+		}
 	}
 }

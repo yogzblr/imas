@@ -17,12 +17,14 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 
 	"github.com/goss-org/goss"
 	"github.com/goss-org/goss/outputs"
 	"github.com/goss-org/goss/util"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/yogzblr/imas/v2/internal/actions"
 	"github.com/yogzblr/imas/v2/internal/secret"
@@ -71,6 +73,10 @@ func Run(ctx context.Context, a Args) (res Result, err error) {
 		inline = string(b)
 	}
 
+	if err := checkSupported(runtime.GOOS, a.Gossfile, inline); err != nil {
+		return res, err
+	}
+
 	dir, err := os.MkdirTemp("", "imas-goss-")
 	if err != nil {
 		return res, errors.New("goss: cannot make a working directory")
@@ -112,6 +118,42 @@ func Run(ctx context.Context, a Args) (res Result, err error) {
 		}
 		return res, errors.New("goss: cancelled")
 	}
+}
+
+// unsupported lists, by GOOS, the resource types that goss v0.4.10 does not
+// implement there. They are refused rather than run: on Windows the "port"
+// resource finds no listener at all (GOnetstat reads /proc), so "listening:
+// false" would pass for a port that is open.
+var unsupported = map[string][]string{
+	"windows": {"port", "package", "service", "mount", "kernel-param"},
+}
+
+// checkSupported renders the gossfile the way goss will and refuses resource
+// types that cannot be trusted on this OS. Files pulled in with "gossfile:" are
+// not looked at.
+func checkSupported(goos, gossfile, inlineVars string) error {
+	bad := unsupported[goos]
+	if len(bad) == 0 {
+		return nil
+	}
+	filter, err := goss.NewTemplateFilter("", inlineVars)
+	if err != nil {
+		return fmt.Errorf("goss: %w", err)
+	}
+	rendered, err := filter([]byte(gossfile))
+	if err != nil {
+		return fmt.Errorf("goss: %w", err)
+	}
+	var doc map[string]any
+	if yaml.Unmarshal(rendered, &doc) != nil {
+		return nil // goss reports the parse error
+	}
+	for _, t := range bad {
+		if _, ok := doc[t]; ok {
+			return fmt.Errorf("goss: resource type %q is not supported on %s", t, goos)
+		}
+	}
+	return nil
 }
 
 func validate(cfg *util.Config) (Result, error) {
