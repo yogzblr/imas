@@ -1,0 +1,15 @@
+# jobctl job -backend demo/backend.json -spec examples/B/http.yaml -out demo/job.json
+# The agent needs "http" in allowed_actions (jobctl init -allow http).
+type: action
+timeout_seconds: 30
+payload:
+  action: http
+  with:
+    method: GET
+    url: https://example.com/api/health
+    headers:
+      Accept: application/json
+    expect_status: [200]
+    body_contains: ok
+    extract:
+      state: status.state
