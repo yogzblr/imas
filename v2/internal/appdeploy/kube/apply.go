@@ -367,6 +367,13 @@ func planApply(ctx context.Context, env registry.Env, with map[string]any) (stri
 			live = nil
 		}
 		result, err := a.applyOne(ctx, ri, u, true)
+		if err != nil && live == nil && namespaceMissing(err, u.GetNamespace()) {
+			// The server cannot dry-run into a namespace that an earlier step
+			// or manifest has yet to create. Show the manifest as written.
+			fmt.Fprintf(&sb, "%s: would be created (namespace %s does not exist yet, so the server has not checked it)\n%s",
+				label(u), u.GetNamespace(), lineDiff(label(u)+" (live)", label(u)+" (as written)", "", renderObject(u)))
+			continue
+		}
 		if err != nil {
 			fmt.Fprintf(&sb, "%s: dry run failed: %s\n", label(u), apiMessage(err))
 			continue
@@ -386,6 +393,16 @@ func planApply(ctx context.Context, env registry.Env, with map[string]any) (stri
 		}
 	}
 	return sb.String(), nil
+}
+
+// namespaceMissing reports whether err says that the namespace ns is not there.
+func namespaceMissing(err error, ns string) bool {
+	var st apierrors.APIStatus
+	if ns == "" || !apierrors.IsNotFound(err) || !errors.As(err, &st) {
+		return false
+	}
+	d := st.Status().Details
+	return d != nil && d.Kind == "namespaces" && d.Name == ns
 }
 
 // reachable asks the API server for its version.

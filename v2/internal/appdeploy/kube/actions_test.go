@@ -22,6 +22,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	clienttesting "k8s.io/client-go/testing"
 
 	"github.com/yogzblr/imas/v2/internal/appdeploy/registry"
 )
@@ -137,6 +139,31 @@ kind: Secret
 metadata: {name: db}
 stringData: {v: "%s"}
 `
+
+// A real API server refuses a dry run into a namespace that is not there yet.
+// The plan still says what would be created, and keeps secrets hidden.
+func TestPlanBeforeTheNamespaceExists(t *testing.T) {
+	tc := newTestCluster(t, nil)
+	useCluster(t, tc)
+	tc.dyn.PrependReactor("patch", "*", func(a clienttesting.Action) (bool, runtime.Object, error) {
+		ns := a.GetNamespace()
+		if ns == "" {
+			return false, nil, nil
+		}
+		return true, nil, apierrors.NewNotFound(schema.GroupResource{Resource: "namespaces"}, ns)
+	})
+	env, _ := testEnv(t)
+	writeFile(t, env.ManifestDir, "app.yaml", appManifest)
+	with := map[string]any{"kubeconfig": "x", "manifests": []any{"app.yaml"}, "namespace": "apps"}
+	p, err := plan(t, "kube-apply", env, with)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(p, "ConfigMap/apps/app-config: would be created (namespace apps does not exist yet") ||
+		strings.Contains(p, "dry run failed") || strings.Contains(p, testSecret) || len(tc.applied) != 0 {
+		t.Fatalf("plan %q applied %v", p, tc.applied)
+	}
+}
 
 func TestApplyAndPlan(t *testing.T) {
 	tc := newTestCluster(t, nil)

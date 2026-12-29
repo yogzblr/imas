@@ -60,3 +60,10 @@ change something directly, so the engine lists them in a plan without a diff.
 - Plan: renders with a server dry run (client dry run if that fails or the
   cluster is unreachable, with a note) and diffs per object against the stored
   release. Hooks are not diffed. Nothing is stored.
+
+## Added by stream I
+
+- `kube-apply` plan: a new object in a namespace that does not exist yet is
+  shown as "would be created" from the manifest as written, with a note that the
+  server has not checked it (a server dry run cannot go into a missing
+  namespace).
