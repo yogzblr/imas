@@ -8,10 +8,10 @@ name: v2 stream F (collector configuration)
 on:
   push:
     branches: [v2-agent, "v2/F", "claude/stream-f-**"]
-    paths: ["v2/internal/configsync/**", "v2/cmd/jobctl/**", "v2/internal/settings/**", ".github/workflows/v2-F.yml"]
+    paths: ["v2/internal/configsync/**", "v2/cmd/jobctl/**", "v2/internal/settings/**", "v2/examples/F/**", "v2/examples/I/**", ".github/workflows/v2-F.yml"]
   pull_request:
     branches: [main, v2-agent]
-    paths: ["v2/internal/configsync/**", "v2/cmd/jobctl/**", "v2/internal/settings/**", ".github/workflows/v2-F.yml"]
+    paths: ["v2/internal/configsync/**", "v2/cmd/jobctl/**", "v2/internal/settings/**", "v2/examples/F/**", "v2/examples/I/**", ".github/workflows/v2-F.yml"]
   workflow_dispatch:
 
 permissions:
@@ -110,3 +110,8 @@ jobs:
           } >>"$GITHUB_ENV"
       - name: Check 7 against the real collectors
         run: CGO_ENABLED=1 go test -race -count=1 -v -run TestRealCollectors ./internal/configsync/
+      - name: The same three through agent serve (examples/I/collectors-demo.sh)
+        run: |
+          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/bin/" ./cmd/agent ./cmd/jobctl
+          PATH="$RUNNER_TEMP/bin:$PATH" IMAS_FLUENTBIT="$IMAS_TEST_FLUENTBIT" IMAS_ALLOY="$IMAS_TEST_ALLOY" \
+            IMAS_OTELCOL="$IMAS_TEST_OTELCOL" examples/I/collectors-demo.sh "$RUNNER_TEMP/demo-collectors"

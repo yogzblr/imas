@@ -78,6 +78,44 @@ jobs:
         if: runner.os == 'Windows'
         run: CGO_ENABLED=0 go test -count=1 ./...
 
+  # Every command of v2/README.md, as written there.
+  readme:
+    name: README (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: v2/go.sum
+      - name: Start PostgreSQL (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo systemctl start postgresql
+          sudo -u postgres psql -c "ALTER USER postgres PASSWORD 'ci'"
+          echo "IMAS_TEST_POSTGRES_DSN=postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable" >>"$GITHUB_ENV"
+      - name: Start PostgreSQL (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Get-Service postgresql* | Set-Service -StartupType Manual -PassThru | Start-Service
+          "IMAS_TEST_POSTGRES_DSN=postgres://postgres:root@127.0.0.1:5432/postgres?sslmode=disable" >> $env:GITHUB_ENV
+      - name: Run the README (bash)
+        if: runner.os == 'Linux'
+        run: |
+          python3 -I scripts/readme.py bash > "$RUNNER_TEMP/readme.sh"
+          bash "$RUNNER_TEMP/readme.sh"
+      - name: Run the README (PowerShell)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python -I scripts/readme.py powershell > "$env:RUNNER_TEMP\readme.ps1"
+          pwsh -NoProfile -File "$env:RUNNER_TEMP\readme.ps1"
+
   licences:
     name: Licences
     runs-on: ubuntu-latest

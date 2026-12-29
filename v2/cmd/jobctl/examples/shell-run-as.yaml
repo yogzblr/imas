@@ -1,4 +1,4 @@
-# Run as another local user. Not built yet (step 4): the job fails.
+# Run as another local user (Linux; the agent has to be root).
 type: action
 run_as: nobody
 payload:
