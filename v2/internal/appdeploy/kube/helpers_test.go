@@ -62,6 +62,15 @@ func newTestCluster(t *testing.T, typed []runtime.Object, dynObjs ...runtime.Obj
 	}
 	dyn := dynfake.NewSimpleDynamicClientWithCustomListKinds(scheme, listKinds, dynObjs...)
 	tc := &testCluster{dyn: dyn, cs: kubefake.NewClientset(typed...)}
+	// The fake GetLogs records a "get pods/log" action that the object tracker
+	// has no case for. Its default case formats the action, so fmt calls String
+	// on the nil SinceTime of PodLogOptions, takes a nil pointer fault and
+	// recovers. On Windows a recovered fault is handled on the goroutine's own
+	// stack and can run past its bottom, which crashes the test binary
+	// (golang/go#81238). Answering here keeps the tracker out of it.
+	tc.cs.PrependReactor("get", "pods", func(a clienttesting.Action) (bool, runtime.Object, error) {
+		return a.GetSubresource() == "log", &runtime.Unknown{Raw: []byte("fake logs")}, nil
+	})
 	dyn.PrependReactor("patch", "*", func(a clienttesting.Action) (bool, runtime.Object, error) {
 		pa := a.(clienttesting.PatchActionImpl)
 		if pa.GetPatchType() != types.ApplyPatchType {

@@ -61,6 +61,13 @@ jobs:
       - name: go test (race)
         if: runner.os == 'Linux'
         run: CGO_ENABLED=1 go test -race -count=1 ./...
+      # A recovered nil dereference can crash a test binary on Windows, so
+      # none is allowed (scripts/faults.sh).
+      - name: no hardware faults
+        if: runner.os == 'Linux'
+        run: |
+          command -v strace || sudo apt-get install -y strace
+          scripts/faults.sh
       - name: go test
         if: runner.os == 'Windows'
         run: CGO_ENABLED=0 go test -count=1 ./...
