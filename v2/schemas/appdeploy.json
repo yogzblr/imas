@@ -1,0 +1,142 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "type appdeploy",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "mode": {
+      "enum": [
+        "run",
+        "plan"
+      ]
+    },
+    "workflow": {
+      "type": "string",
+      "minLength": 1
+    },
+    "parallelism": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000
+    },
+    "bundle": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "inline": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "inline"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "url": {
+              "type": "string",
+              "pattern": "^https://"
+            }
+          },
+          "required": [
+            "url"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "git": {
+              "type": "string",
+              "pattern": "^https://"
+            },
+            "commit": {
+              "type": "string",
+              "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+            }
+          },
+          "required": [
+            "git",
+            "commit"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "oci": {
+              "type": "string",
+              "pattern": "^([^@\\s/]+/)+[^@\\s/:]+@sha256:[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "oci"
+          ]
+        }
+      ]
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "params": {
+      "type": "object",
+      "additionalProperties": {
+        "type": [
+          "string",
+          "integer",
+          "boolean",
+          "array"
+        ]
+      }
+    },
+    "secrets": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "mode",
+    "bundle"
+  ],
+  "if": {
+    "properties": {
+      "bundle": {
+        "anyOf": [
+          {
+            "required": [
+              "inline"
+            ]
+          },
+          {
+            "required": [
+              "url"
+            ]
+          }
+        ]
+      }
+    },
+    "required": [
+      "bundle"
+    ]
+  },
+  "then": {
+    "required": [
+      "sha256"
+    ]
+  },
+  "else": {
+    "not": {
+      "required": [
+        "sha256"
+      ]
+    }
+  }
+}

@@ -1,4 +1,4 @@
-// Command agent runs jobs. In this first step the job comes from a file.
+// Command agent runs jobs. Until service mode is built, a job comes from a file.
 package main
 
 import (
@@ -15,6 +15,9 @@ import (
 
 	"github.com/yogzblr/imas/v2/internal/actions"
 	"github.com/yogzblr/imas/v2/internal/agent"
+	"github.com/yogzblr/imas/v2/internal/joblog"
+	"github.com/yogzblr/imas/v2/internal/secret"
+	"github.com/yogzblr/imas/v2/internal/version"
 )
 
 func main() {
@@ -28,8 +31,15 @@ func run(args []string) error {
 	if len(args) == 1 && args[0] == agent.ChildCommand {
 		return child(os.Stdin, os.Stdout)
 	}
-	if len(args) == 0 || args[0] != "run" {
-		return errors.New("usage: agent run -config agent.json -job job.json -result result.json")
+	const usage = "usage: agent run -config agent.json -job job.json -result result.json | agent selftest -config agent.json | agent version"
+	switch {
+	case len(args) == 1 && args[0] == "version":
+		fmt.Println(version.Version)
+		return nil
+	case len(args) > 0 && args[0] == "selftest":
+		return selftest(args[1:])
+	case len(args) == 0 || args[0] != "run":
+		return errors.New(usage)
 	}
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	config := fs.String("config", "agent.json", "agent identity and keys")
@@ -60,13 +70,35 @@ func run(args []string) error {
 	defer out.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	log := joblog.New(os.Stderr, "", 0, &secret.Masker{})
+	start := time.Now()
 	res, err := agent.Run(ctx, c, record, agent.SelfExecutor, time.Now)
+	log.Log(joblog.Event{Scope: joblog.ScopeAgent, Phase: joblog.Completed, Duration: time.Since(start), Err: err})
 	if err != nil {
 		_ = os.Remove(*result)
 		return err
 	}
 	_, err = out.Write(res)
 	return err
+}
+
+func selftest(args []string) error {
+	fs := flag.NewFlagSet("selftest", flag.ContinueOnError)
+	config := fs.String("config", "agent.json", "agent identity and keys")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	c, err := agent.LoadConfig(*config)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := agent.SelfTest(ctx, c, agent.SelfExecutor); err != nil {
+		return fmt.Errorf("selftest: %w", err)
+	}
+	fmt.Println("ok")
+	return nil
 }
 
 func child(in io.Reader, out io.Writer) error {

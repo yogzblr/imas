@@ -1,0 +1,7 @@
+# Run as another local user. Not built yet (step 4): the job fails.
+type: action
+run_as: nobody
+payload:
+  action: shell
+  with:
+    command: id

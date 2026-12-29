@@ -13,6 +13,10 @@ import (
 	"time"
 
 	"github.com/yogzblr/imas/v2/internal/actions"
+	_ "github.com/yogzblr/imas/v2/internal/actions/gossx"
+	_ "github.com/yogzblr/imas/v2/internal/actions/httpx"
+	_ "github.com/yogzblr/imas/v2/internal/actions/sqlx"
+	_ "github.com/yogzblr/imas/v2/internal/appdeploy"
 	"github.com/yogzblr/imas/v2/internal/envelope"
 )
 
@@ -42,7 +46,7 @@ func newFixture(t *testing.T) *fixture {
 			AllowedActions: []string{"shell"}, StateDir: t.TempDir(),
 		},
 		job: envelope.Job{
-			JobID: "j-abcdefgh12345678", Attempt: 1, Lane: "executor", Type: "appdeploy", EnvelopeVersion: 1,
+			JobID: "j-abcdefgh12345678", Attempt: 1, Lane: "executor", Type: "action", EnvelopeVersion: 1,
 			Tenant: "acme", AgentID: "a-1", ResultKey: envelope.PublicKey{KeyID: "r", Public: res.PublicKey().Bytes()},
 			Limits: envelope.Limits{TimeoutSeconds: 5}, NotBefore: now.Add(-time.Minute),
 			Expires: now.Add(time.Hour), KeyID: "k", Version: 1,
@@ -161,5 +165,52 @@ func TestBinaryOutputStillFits(t *testing.T) {
 	r, resp := f.open(t, out)
 	if r.Status != "succeeded" || !r.Truncated || resp.Stdout == "" || len(out) > envelope.MaxRecord {
 		t.Fatalf("status=%s truncated=%v size=%d", r.Status, r.Truncated, len(out))
+	}
+}
+
+func TestLaneRules(t *testing.T) {
+	target := &envelope.Target{JobID: "j-abcdefgh00000000", Attempt: 1}
+	for name, set := range map[string]func(*envelope.Job){
+		"cancel on the executor lane": func(j *envelope.Job) { j.Type, j.Target = "cancel", target },
+		"action on the control lane":  func(j *envelope.Job) { j.Lane = "control" },
+		"cancel without target":       func(j *envelope.Job) { j.Lane, j.Type = "control", "cancel" },
+		"action with target":          func(j *envelope.Job) { j.Target = target },
+		"unknown type":                func(j *envelope.Job) { j.Type = "place-key" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			set(&f.job)
+			if _, err := f.run(f.record(t, echo)); err == nil || f.ran != 0 {
+				t.Fatalf("err=%v ran=%d", err, f.ran)
+			}
+		})
+	}
+}
+
+// Stubs and unbuilt parts fail; none of them reports success.
+func TestUnbuiltFails(t *testing.T) {
+	sha := strings.Repeat("a", 64)
+	for name, tc := range map[string]struct{ typ, payload string }{
+		"http":      {"action", `{"action":"http","with":{"url":"https://example.invalid"}}`},
+		"run_sql":   {"action", `{"action":"run_sql","with":{"dsn":"d","query":"q"}}`},
+		"goss":      {"action", `{"action":"goss","with":{"gossfile":"x"}}`},
+		"appdeploy": {"appdeploy", `{"mode":"run","bundle":{"inline":"eA=="},"sha256":"` + sha + `"}`},
+		"cancel":    {"cancel", `{}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.job.Type = tc.typ
+			if tc.typ == "cancel" {
+				f.job.Lane, f.job.Target = "control", &envelope.Target{JobID: "j-abcdefgh00000000", Attempt: 1}
+			}
+			f.c.AllowedActions = []string{"http", "run_sql", "goss", "appdeploy"}
+			out, err := f.run(f.record(t, tc.payload))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r, resp := f.open(t, out); r.Status != "failed" || !strings.Contains(resp.Error, "not built") {
+				t.Fatalf("status=%s error=%q", r.Status, resp.Error)
+			}
+		})
 	}
 }

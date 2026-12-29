@@ -1,0 +1,9 @@
+# The bundle in ./appdeploy is packed and pinned by jobctl.
+type: appdeploy
+timeout_seconds: 300
+bundle_dir: appdeploy
+payload:
+  mode: plan
+  workflow: install
+  params:
+    greeting: hello

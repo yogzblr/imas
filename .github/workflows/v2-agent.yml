@@ -1,0 +1,105 @@
+name: v2 agent
+
+on:
+  push:
+    branches: [main, v2-agent]
+    paths: ["v2/**", ".github/workflows/v2-agent.yml"]
+  pull_request:
+    branches: [main, v2-agent]
+    paths: ["v2/**", ".github/workflows/v2-agent.yml"]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+    working-directory: v2
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    env:
+      # Set as repository secrets to test run_sql against these as well.
+      IMAS_TEST_MSSQL_DSN: ${{ secrets.IMAS_TEST_MSSQL_DSN }}
+      IMAS_TEST_MYSQL_DSN: ${{ secrets.IMAS_TEST_MYSQL_DSN }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: v2/go.sum
+
+      # The runner images ship PostgreSQL, stopped. The passwords are for this
+      # job's throwaway server.
+      - name: Start PostgreSQL (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo systemctl start postgresql
+          sudo -u postgres psql -c "ALTER USER postgres PASSWORD 'ci'"
+          echo "IMAS_TEST_POSTGRES_DSN=postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable" >>"$GITHUB_ENV"
+      - name: Start PostgreSQL (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Get-Service postgresql* | Set-Service -StartupType Manual -PassThru | Start-Service
+          "IMAS_TEST_POSTGRES_DSN=postgres://postgres:root@127.0.0.1:5432/postgres?sslmode=disable" >> $env:GITHUB_ENV
+
+      - name: gofmt
+        run: |
+          out=$(gofmt -l .)
+          if [ -n "$out" ]; then echo "not formatted:"; echo "$out"; exit 1; fi
+      - name: go vet
+        run: |
+          go vet ./...
+          go vet -tags deps ./...
+      - name: go test (race)
+        if: runner.os == 'Linux'
+        run: CGO_ENABLED=1 go test -race -count=1 ./...
+      - name: go test
+        if: runner.os == 'Windows'
+        run: CGO_ENABLED=0 go test -count=1 ./...
+
+  licences:
+    name: Licences
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: v2/go.sum
+      - run: go install github.com/google/go-licenses/v2@v2.0.1
+      - run: scripts/licenses.sh check
+
+  build:
+    name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - { goos: linux, goarch: amd64 }
+          - { goos: linux, goarch: arm64 }
+          - { goos: windows, goarch: amd64 }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: v2/go.sum
+      - name: Build
+        env:
+          CGO_ENABLED: "0"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: go build -trimpath -o dist/ ./cmd/...
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v2-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: v2/dist/
+          if-no-files-found: error

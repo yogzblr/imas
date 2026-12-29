@@ -3,7 +3,6 @@ package actions
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"os/exec"
 	"time"
@@ -32,9 +31,11 @@ func (l *limited) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func shell(ctx context.Context, raw json.RawMessage) Response {
+func init() { Register("shell", shell) }
+
+func shell(ctx context.Context, req Request) Response {
 	var a shellArgs
-	if err := strict(raw, &a); err != nil {
+	if err := Decode(req.With, &a); err != nil {
 		return Response{ExitCode: -1, Error: "shell: " + err.Error()}
 	}
 	if a.Command == "" {
@@ -62,10 +63,4 @@ func shell(ctx context.Context, raw json.RawMessage) Response {
 		r.ExitCode, r.Error = -1, "shell: "+err.Error()
 	}
 	return r
-}
-
-func strict(raw json.RawMessage, v any) error {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	return dec.Decode(v)
 }
