@@ -1,0 +1,1 @@
+change: v2 stream D: appdeploy ssh (with sudo/su/doas/pbrun become, SFTP upload, strict host keys), winrm (basic/ntlm/kerberos, Scheduled Task become, chunked upload) and windows_shell actions; tested directly on Linux and Windows in CI, end-to-end Windows job tests left to stream I; ready for review.
