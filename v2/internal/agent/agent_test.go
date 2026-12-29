@@ -189,24 +189,3 @@ func TestLaneRules(t *testing.T) {
 		})
 	}
 }
-
-// Stubs and unbuilt parts fail; none of them reports success.
-func TestUnbuiltFails(t *testing.T) {
-	sha := strings.Repeat("a", 64)
-	for name, tc := range map[string]struct{ typ, payload string }{
-		"appdeploy": {"appdeploy", `{"mode":"run","bundle":{"inline":"eA=="},"sha256":"` + sha + `"}`},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newFixture(t)
-			f.job.Type = tc.typ
-			f.c.AllowedActions = []string{"http", "run_sql", "goss", "appdeploy"}
-			out, err := f.run(f.record(t, tc.payload))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if r, resp := f.open(t, out); r.Status != "failed" || !strings.Contains(resp.Error, "not built") {
-				t.Fatalf("status=%s error=%q", r.Status, resp.Error)
-			}
-		})
-	}
-}

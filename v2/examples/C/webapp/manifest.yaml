@@ -1,0 +1,22 @@
+name: webapp
+version: 1.0.0
+description: Writes a small web app's configuration to a directory.
+default_workflow: install
+params:
+  dest:
+    type: string
+    required: true
+    description: Directory that receives the files.
+  port:
+    type: int
+    default: 8080
+    description: Port written into the configuration.
+  hosts:
+    type: list
+    default: [alpha, beta]
+    description: Upstream hosts.
+  api_token:
+    type: string
+    description: Secret. Give it to jobctl with -secret api_token=@file; it reaches the file and nowhere else.
+workflows:
+  install: install.yaml

@@ -1,0 +1,4 @@
+# Settings. Comments and key order survive config-patch.
+server:
+  port: 80   # replaced
+  name: web
