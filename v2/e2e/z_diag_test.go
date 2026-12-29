@@ -1,46 +1,65 @@
 package e2e
 
 import (
-	"encoding/json"
-	"fmt"
+	"context"
 	"os"
+	"os/exec"
 	"runtime"
-	"strconv"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/yogzblr/imas/v2/internal/agent"
 )
 
 func TestZDiag(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("diagnostic")
 	}
-	e := New(t)
-	const mark = `$s=[Diagnostics.Process]::GetCurrentProcess().StartTime; function m($n){[Console]::Out.WriteLine("$n " + [int]([DateTime]::Now-$s).TotalMilliseconds)}; `
-	body := func(sp string) string {
-		return mark + `m start; Write-Output partial; m output; $p = Start-Process -FilePath ping -ArgumentList '-n','2','127.0.0.1' -PassThru ` + sp +
-			`; m started; Set-Content -Path '` + e.Path("pid") + `' -Value $p.Id; m content; Wait-Process -Id $p.Id; m waited; $env:PSModulePath`
+	const script = `$s=[Diagnostics.Process]::GetCurrentProcess().StartTime; function m($n){[Console]::Out.WriteLine("$n " + [int]([DateTime]::Now-$s).TotalMilliseconds)}; m start; Write-Output partial; m utility; Set-Content -Path x.txt -Value 1; m management; Start-Process -FilePath ping -ArgumentList '-n','1','127.0.0.1' -WindowStyle Hidden; m startprocess`
+	sys := os.Getenv("SystemRoot") + `\System32\WindowsPowerShell\v1.0\Modules`
+	full := os.Environ()
+	min := func() []string { return agent.ChildEnv(t.TempDir(), nil) }
+	with := func(env []string, keys ...string) []string {
+		for _, k := range keys {
+			env = append(env, k+"="+os.Getenv(k))
+		}
+		return env
 	}
-	persist := os.Getenv("LOCALAPPDATA")
 	variants := []struct {
-		name, sp string
-		env      map[string]string
+		name string
+		env  func() []string
 	}{
-		{"asis", "-WindowStyle Hidden", nil},
-		{"nonewwindow", "-NoNewWindow", nil},
-		{"realprofile", "-WindowStyle Hidden", map[string]string{"LOCALAPPDATA": persist, "APPDATA": os.Getenv("APPDATA"), "USERPROFILE": os.Getenv("USERPROFILE")}},
-	}
-	for round := 0; round < 4; round++ {
-		for _, v := range variants {
-			env, _ := json.Marshal(v.env)
-			if v.env == nil {
-				env = []byte("{}")
+		{"full", func() []string { return full }},
+		{"min", min},
+		{"min+sysmodules", func() []string { return append(min(), "PSModulePath="+sys) }},
+		{"min+PSModulePath", func() []string { return with(min(), "PSModulePath") }},
+		{"min+profile", func() []string { return with(min(), "USERPROFILE", "APPDATA", "LOCALAPPDATA") }},
+		{"min+localappdata", func() []string { return with(min(), "LOCALAPPDATA") }},
+		{"min+common", func() []string {
+			return with(min(), "CommonProgramFiles", "CommonProgramFiles(x86)", "CommonProgramW6432", "PUBLIC", "COMPUTERNAME", "USERNAME", "USERDOMAIN", "HOMEDRIVE", "HOMEPATH", "LOGONSERVER", "DriverData", "PROCESSOR_IDENTIFIER", "PROCESSOR_LEVEL", "PROCESSOR_REVISION")
+		}},
+		{"full-PSModulePath", func() []string {
+			var out []string
+			for _, kv := range full {
+				if !strings.HasPrefix(strings.ToUpper(kv), "PSMODULEPATH=") {
+					out = append(out, kv)
+				}
 			}
-			spec := e.Write(fmt.Sprintf("d-%s-%d.yaml", v.name, round),
-				"type: action\ntimeout_seconds: 120\npayload:\n  action: shell\n  with:\n    command: "+quoteYAML(body(v.sp))+"\n    env: "+string(env)+"\n")
-			rec, _ := e.Job("-spec", spec)
+			return out
+		}},
+	}
+	root := os.Getenv("SystemRoot")
+	for round := 0; round < 3; round++ {
+		for _, v := range variants {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			cmd := exec.CommandContext(ctx, root+`\System32\WindowsPowerShell\v1.0\powershell.exe`, "-NoProfile", "-NonInteractive", "-Command", script)
+			cmd.Env, cmd.Dir = v.env(), t.TempDir()
 			began := time.Now()
-			res, _ := e.Deliver(rec)
-			t.Log(v.name, strconv.Itoa(round), "total", time.Since(began).Round(time.Millisecond), res.Status, "\n"+res.Body.Stdout, res.Body.Stderr)
+			out, err := cmd.CombinedOutput()
+			cancel()
+			t.Log(v.name, round, "total", time.Since(began).Round(time.Millisecond), err, strings.Join(strings.Fields(string(out)), " "))
+			time.Sleep(time.Second)
 		}
 	}
 }
