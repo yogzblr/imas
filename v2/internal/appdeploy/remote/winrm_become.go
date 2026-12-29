@@ -172,7 +172,7 @@ New-Item -ItemType Directory -Path $dir | Out-Null
 & icacls.exe $dir /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' ('` + strings.ReplaceAll(user, "'", "''") + `' + ':(OI)(CI)F') | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'cannot set the directory rights' }
 [IO.File]::WriteAllBytes("$dir\cmd.ps1", $cmd)
-$wrapper = "@echo off` + "`r`n" + `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""$dir\cmd.ps1"" 1>""$dir\stdout"" 2>""$dir\stderr""` + "`r`n" + `echo %ERRORLEVEL%>""$dir\exit.tmp""` + "`r`n" + `move /y ""$dir\exit.tmp"" ""$dir\exit"" >nul` + "`r`n" + `"
+$wrapper = "@echo off` + "`r`n" + `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""$dir\cmd.ps1"" 1>""$dir\stdout"" 2>""$dir\stderr""` + "`r`n" + `>""$dir\exit.tmp"" echo %ERRORLEVEL%` + "`r`n" + `move /y ""$dir\exit.tmp"" ""$dir\exit"" >nul` + "`r`n" + `"
 [IO.File]::WriteAllText("$dir\run.cmd", $wrapper, [Text.Encoding]::ASCII)
 $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument ('/c "' + "$dir\run.cmd" + '"')
 Register-ScheduledTask -TaskName ` + psQuote(task) + ` -Action $action -User ` + psQuote(user) + ` -Password $pw -RunLevel ` + psTitle(runLevel) + ` -Force | Out-Null
@@ -221,7 +221,9 @@ function Read-Cap($p) {
 }
 "` + mkOut + `" + (Read-Cap "$dir\stdout")
 "` + mkErr + `" + (Read-Cap "$dir\stderr")
-"` + mkExit + `" + ((Get-Content -LiteralPath "$dir\exit" -Raw).Trim())
+$e = Get-Content -LiteralPath "$dir\exit" -Raw
+if ($null -eq $e) { throw 'the exit code file is empty' }
+"` + mkExit + `" + $e.Trim()
 `
 }
 
