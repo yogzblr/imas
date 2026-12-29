@@ -1,9 +1,9 @@
 package e2e
 
 import (
-	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -18,56 +18,32 @@ func TestZDiag(t *testing.T) {
 	}
 	const script = `$s=[Diagnostics.Process]::GetCurrentProcess().StartTime; function m($n){[Console]::Out.WriteLine("$n " + [int]([DateTime]::Now-$s).TotalMilliseconds)}; m start; Write-Output partial; m utility; Set-Content -Path x.txt -Value 1; m management; Start-Process -FilePath ping -ArgumentList '-n','1','127.0.0.1' -WindowStyle Hidden; m startprocess`
 	root := os.Getenv("SystemRoot")
-	fast := func(extra []string) bool {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, root+`\System32\WindowsPowerShell\v1.0\powershell.exe`, "-NoProfile", "-NonInteractive", "-Command", script)
-		cmd.Env, cmd.Dir = append(agent.ChildEnv(t.TempDir(), nil), extra...), t.TempDir()
+	run := func(label, cache, tail string) {
+		cmd := exec.Command(root+`\System32\WindowsPowerShell\v1.0\powershell.exe`, "-NoProfile", "-NonInteractive", "-Command", script+tail)
+		cmd.Env, cmd.Dir = agent.ChildEnv(t.TempDir(), nil), t.TempDir()
+		if cache != "" {
+			cmd.Env = append(cmd.Env, "PSModuleAnalysisCachePath="+cache)
+		}
 		began := time.Now()
 		out, err := cmd.CombinedOutput()
-		ok := err == nil && ctx.Err() == nil
-		var names []string
-		for _, kv := range extra {
-			k, _, _ := strings.Cut(kv, "=")
-			names = append(names, k)
+		size := int64(-1)
+		if fi, e := os.Stat(cache); e == nil {
+			size = fi.Size()
 		}
-		t.Log("probe", ok, time.Since(began).Round(time.Millisecond), len(extra), strings.Join(names, ","), strings.Join(strings.Fields(string(out)), " "))
-		return ok
+		t.Log(label, time.Since(began).Round(time.Millisecond), err, "cache bytes", size, strings.Join(strings.Fields(string(out)), " "))
 	}
-	have := map[string]bool{}
-	for _, kv := range agent.ChildEnv("x", nil) {
-		k, _, _ := strings.Cut(kv, "=")
-		have[strings.ToUpper(k)] = true
+	a := filepath.Join(t.TempDir(), "sub", "ModuleAnalysisCache")
+	for i := 0; i < 4; i++ {
+		run("short", a, "")
 	}
-	var rest []string
-	for _, kv := range os.Environ() {
-		k, _, _ := strings.Cut(kv, "=")
-		if k != "" && !have[strings.ToUpper(k)] {
-			rest = append(rest, kv)
-		}
+	b := filepath.Join(t.TempDir(), "ModuleAnalysisCache")
+	run("linger", b, "; Start-Sleep 20")
+	for i := 0; i < 3; i++ {
+		run("after-linger", b, "")
 	}
-	if fast(nil) || !fast(rest) {
-		t.Fatal("cannot bisect")
+	real := filepath.Join(os.Getenv("LOCALAPPDATA"), `Microsoft\Windows\PowerShell\ModuleAnalysisCache`)
+	for i := 0; i < 3; i++ {
+		run("real-localappdata", real, "")
 	}
-	// ddmin: the smallest set of extra variables that keeps PowerShell fast.
-	for n := 2; len(rest) > 1; {
-		size := (len(rest) + n - 1) / n
-		reduced := false
-		for i := 0; i < len(rest) && !reduced; i += size {
-			chunk := rest[i:min(i+size, len(rest))]
-			other := append(append([]string{}, rest[:i]...), rest[min(i+size, len(rest)):]...)
-			if fast(chunk) {
-				rest, n, reduced = chunk, 2, true
-			} else if n > 2 && fast(other) {
-				rest, n, reduced = other, n-1, true
-			}
-		}
-		if !reduced {
-			if n >= len(rest) {
-				break
-			}
-			n = min(2*n, len(rest))
-		}
-	}
-	t.Log("NEEDED:", strings.Join(rest, " ; "))
+	t.Log("system PSModuleAnalysisCachePath =", os.Getenv("PSModuleAnalysisCachePath"))
 }
