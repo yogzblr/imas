@@ -1,0 +1,57 @@
+name: v2 updater (stream G)
+
+on:
+  push:
+    paths:
+      - "v2/internal/updater/**"
+      - "v2/cmd/updater/**"
+      - "v2/cmd/jobctl/update*.go"
+      - "v2/e2e/G_*_test.go"
+      - ".github/workflows/v2-G.yml"
+  pull_request:
+    paths:
+      - "v2/internal/updater/**"
+      - "v2/cmd/updater/**"
+      - "v2/cmd/jobctl/update*.go"
+      - "v2/e2e/G_*_test.go"
+      - ".github/workflows/v2-G.yml"
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+    working-directory: v2
+
+jobs:
+  test:
+    name: Updater (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: v2/go.sum
+      - name: gofmt
+        run: |
+          out=$(gofmt -l internal/updater cmd/updater cmd/jobctl e2e)
+          if [ -n "$out" ]; then echo "not formatted:"; echo "$out"; exit 1; fi
+      - name: go vet
+        run: go vet ./internal/updater/... ./cmd/updater/... ./cmd/jobctl/... ./e2e/...
+      # The package tests run directly on Windows: file replacement, locking
+      # and process start there are the point. End-to-end tests of jobs on
+      # Windows are stream I's.
+      - name: Package tests (race)
+        if: runner.os == 'Linux'
+        run: CGO_ENABLED=1 go test -race -count=1 ./internal/updater/... ./cmd/updater/... ./cmd/jobctl/...
+      - name: Package tests
+        if: runner.os == 'Windows'
+        run: CGO_ENABLED=0 go test -count=1 ./internal/updater/... ./cmd/updater/... ./cmd/jobctl/...
+      - name: Update refusals, real binaries
+        run: CGO_ENABLED=0 go test -count=1 -run 'Check9' ./e2e/...

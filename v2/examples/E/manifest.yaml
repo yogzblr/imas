@@ -1,0 +1,14 @@
+name: kube-demo
+version: 0.1.0
+description: Deploy a ConfigMap and a Deployment, then roll it out and check it.
+default_workflow: deploy
+params:
+  kubeconfig:
+    type: string
+    required: true
+    description: Inline kubeconfig YAML (give it as a secret).
+  namespace:
+    type: string
+    default: demo
+workflows:
+  deploy: deploy.yaml

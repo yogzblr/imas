@@ -1,0 +1,25 @@
+{
+  "collectors": {
+    "fluent-bit": {
+      "config_dir": "/etc/imas/collectors/fluent-bit.d",
+      "validate": {"command": ["/opt/fluent-bit/bin/fluent-bit", "--dry-run", "-c", "{main}"]},
+      "reload":   {"command": ["/usr/bin/systemctl", "kill", "--signal=HUP", "fluent-bit"]},
+      "health":   {"url": "http://127.0.0.1:2020/api/v1/health"},
+      "timeout_seconds": 30
+    },
+    "alloy": {
+      "config_dir": "/etc/imas/collectors/alloy.d",
+      "validate": {"command": ["/usr/bin/alloy", "validate", "{dir}"]},
+      "reload":   {"url": "http://127.0.0.1:12345/-/reload", "method": "POST"},
+      "health":   {"url": "http://127.0.0.1:12345/-/healthy"},
+      "timeout_seconds": 30
+    },
+    "otel-collector": {
+      "config_dir": "/etc/imas/collectors/otelcol.d",
+      "validate": {"command": ["/usr/bin/otelcol", "validate", "--config={file}"]},
+      "restart":  {"command": ["/usr/bin/systemctl", "restart", "otelcol"]},
+      "health":   {"url": "http://127.0.0.1:13133/"},
+      "timeout_seconds": 60
+    }
+  }
+}

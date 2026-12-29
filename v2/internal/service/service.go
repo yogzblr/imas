@@ -1,12 +1,12 @@
 // Package service installs and controls the agent as a system service: a
-// systemd unit on Linux, a Windows service on Windows. Stream A implements it
-// (step 9) and the updater calls it.
+// systemd unit on Linux, a Windows service on Windows. The updater calls it.
 package service
 
 import (
 	"context"
-
-	"github.com/yogzblr/imas/v2/internal/notbuilt"
+	"errors"
+	"path/filepath"
+	"regexp"
 )
 
 type Status string
@@ -36,15 +36,14 @@ type Controller interface {
 	Status(ctx context.Context, name string) (Status, error)
 }
 
-// New returns the controller for this platform.
-func New() Controller { return stub{} }
+var validName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
 
-type stub struct{}
-
-var errStub = notbuilt.Error("service control")
-
-func (stub) Install(context.Context, Spec) error            { return errStub }
-func (stub) Uninstall(context.Context, string) error        { return errStub }
-func (stub) Start(context.Context, string) error            { return errStub }
-func (stub) Stop(context.Context, string) error             { return errStub }
-func (stub) Status(context.Context, string) (Status, error) { return "", errStub }
+func (s Spec) check() error {
+	switch {
+	case !validName.MatchString(s.Name):
+		return errors.New("service: bad service name")
+	case !filepath.IsAbs(s.Executable):
+		return errors.New("service: the executable must be an absolute path")
+	}
+	return nil
+}

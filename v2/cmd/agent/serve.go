@@ -1,0 +1,89 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/yogzblr/imas/v2/internal/agent"
+	"github.com/yogzblr/imas/v2/internal/joblog"
+	"github.com/yogzblr/imas/v2/internal/secret"
+	"github.com/yogzblr/imas/v2/internal/service"
+)
+
+// serveCmd runs "agent serve": the inbox and outbox loop, the sync loop and
+// the health file. Under the Windows service manager it answers the manager.
+func serveCmd(args []string) error {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	config := fs.String("config", "agent.json", "agent identity and keys")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	c, err := agent.LoadConfig(*config)
+	if err != nil {
+		return err
+	}
+	log := joblog.New(os.Stderr, "", 0, &secret.Masker{})
+	serve := func(ctx context.Context) error { return agent.Serve(ctx, c, agent.SelfExecutor, log) }
+	if ok, err := runAsWindowsService(c.ServiceName, serve); ok {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return serve(ctx)
+}
+
+// serviceCmd installs and controls the agent as a service.
+func serviceCmd(args []string) error {
+	const usage = "usage: agent service install|uninstall|start|stop|status -config agent.json"
+	if len(args) == 0 {
+		return errors.New(usage)
+	}
+	verb := args[0]
+	fs := flag.NewFlagSet("service", flag.ContinueOnError)
+	config := fs.String("config", "agent.json", "agent identity and keys")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	c, err := agent.LoadConfig(*config)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	ctl := service.New()
+	switch verb {
+	case "install":
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		cfg, err := filepath.Abs(*config)
+		if err != nil {
+			return err
+		}
+		return ctl.Install(ctx, service.Spec{
+			Name: c.ServiceName, Description: "IMAS agent",
+			Executable: exe, Args: []string{"serve", "-config", cfg},
+		})
+	case "uninstall":
+		return ctl.Uninstall(ctx, c.ServiceName)
+	case "start":
+		return ctl.Start(ctx, c.ServiceName)
+	case "stop":
+		return ctl.Stop(ctx, c.ServiceName)
+	case "status":
+		st, err := ctl.Status(ctx, c.ServiceName)
+		if err == nil {
+			fmt.Println(st)
+		}
+		return err
+	}
+	return errors.New(usage)
+}

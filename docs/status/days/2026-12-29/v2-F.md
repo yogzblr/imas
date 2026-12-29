@@ -1,0 +1,1 @@
+change: v2 stream F: collector configuration over the agent sync API (verification, apply with rollback, sync loop, jobctl config and serve-sync); tested against real Fluent Bit, Alloy and OpenTelemetry Collector; ready for security review.
