@@ -6,12 +6,14 @@ package e2e
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -48,19 +50,41 @@ func Exe(path string) string {
 	return path
 }
 
-// New builds the binaries and runs "jobctl init" with any extra flags.
+// binaries builds the three programs once for the whole test run; linking them
+// for every test costs more than the tests. RemoveBinaries deletes them.
+var binaries = sync.OnceValues(func() (string, error) {
+	dir, err := os.MkdirTemp("", "imas-e2e-bin-")
+	if err != nil {
+		return "", err
+	}
+	binDir = dir
+	for _, name := range []string{"agent", "jobctl", "updater"} {
+		if msg, err := exec.Command("go", "build", "-o", Exe(filepath.Join(dir, name)), "../cmd/"+name).CombinedOutput(); err != nil {
+			return "", fmt.Errorf("build %s: %v: %s", name, err, msg)
+		}
+	}
+	return dir, nil
+})
+
+var binDir string
+
+// RemoveBinaries deletes what New built. Call it from TestMain.
+func RemoveBinaries() {
+	if binDir != "" {
+		_ = os.RemoveAll(binDir)
+	}
+}
+
+// New builds the binaries, if no earlier test has, and runs "jobctl init" with
+// any extra flags. The binaries are shared: a test must not change them.
 func New(t testing.TB, initArgs ...string) *Env {
 	t.Helper()
-	e := &Env{t: t, Dir: t.TempDir()}
-	bin := t.TempDir()
-	build := func(name string) string {
-		out := Exe(filepath.Join(bin, name))
-		if msg, err := exec.Command("go", "build", "-o", out, "../cmd/"+name).CombinedOutput(); err != nil {
-			t.Fatalf("build %s: %v: %s", name, err, msg)
-		}
-		return out
+	bin, err := binaries()
+	if err != nil {
+		t.Fatal(err)
 	}
-	e.Agent, e.Ctl, e.Update = build("agent"), build("jobctl"), build("updater")
+	e := &Env{t: t, Dir: t.TempDir()}
+	e.Agent, e.Ctl, e.Update = Exe(filepath.Join(bin, "agent")), Exe(filepath.Join(bin, "jobctl")), Exe(filepath.Join(bin, "updater"))
 	e.MustRun(e.Ctl, append([]string{"init", "-dir", e.Dir}, initArgs...)...)
 	return e
 }
