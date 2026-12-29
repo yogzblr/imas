@@ -75,6 +75,8 @@ func run(args []string) error {
 	res, err := agent.Run(ctx, c, record, agent.SelfExecutor, time.Now)
 	log.Log(joblog.Event{Scope: joblog.ScopeAgent, Phase: joblog.Completed, Duration: time.Since(start), Err: err})
 	if err != nil {
+		// Windows cannot remove an open file.
+		out.Close()
 		_ = os.Remove(*result)
 		return err
 	}
