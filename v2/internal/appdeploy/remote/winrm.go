@@ -53,7 +53,10 @@ type winrmUpload struct {
 // characters encoded is uploaded and run from a file.
 const maxEncodedLine = 6000
 
-var winrmPollTimeout = "PT3S"
+// The poll timeout (WS-Management OperationTimeout) also bounds starting the
+// command, and PowerShell can take several seconds to start on a busy host:
+// PT3S to PT10S failed on a GitHub Windows runner, PT30S worked.
+const winrmPollTimeout = "PT30S"
 
 type winrmAction struct{}
 
@@ -172,10 +175,8 @@ func (a *winrmArgs) client(ca []byte, host string) (*winrm.Client, error) {
 	timeout := a.Timeout.or(60 * time.Second)
 	// Insecure is never set: the certificate is always verified.
 	ep := winrm.NewEndpoint(h, port, a.Protocol == "https", false, ca, nil, nil, timeout)
-	// The operation timeout is how long one poll for output may wait. NTLM and
-	// Kerberos use one HTTP connection, on which a poll blocks every request
-	// behind it, stdin included, so it is kept short. "timeout" is the
-	// connection timeout above.
+	// "timeout" is the connection timeout above; the operation timeout is how
+	// long one poll for output may wait.
 	params := winrm.NewParameters(winrmPollTimeout, "en-US", 153600)
 	switch a.Auth {
 	case "ntlm":
