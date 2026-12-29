@@ -68,7 +68,7 @@ jobs:
           sudo /usr/sbin/sshd -f "$T/sshd_config"
           echo "[127.0.0.1]:2222 $(cut -d' ' -f1,2 "$T/hostkey.pub")" >"$T/known_hosts"
           {
-            echo "IMAS_REQUIRE_REAL=1"
+            echo "IMAS_REQUIRE_REAL_SSH=1"
             echo "IMAS_TEST_SSH_ADDR=127.0.0.1:2222"
             echo "IMAS_TEST_SSH_USER=imasd"
             echo "IMAS_TEST_SSH_KEY=$T/client"
@@ -102,8 +102,9 @@ jobs:
           New-ItemProperty -Path HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System -Name LocalAccountTokenFilterPolicy -Value 1 -PropertyType DWORD -Force | Out-Null
           Enable-PSRemoting -Force -SkipNetworkProfileCheck | Out-Null
           $cert = New-SelfSignedCertificate -DnsName localhost -CertStoreLocation Cert:\LocalMachine\My -NotAfter (Get-Date).AddDays(2)
-          Get-ChildItem WSMan:\localhost\Listener | Where-Object { $_.Keys -contains 'Transport=HTTPS' } | Remove-Item -Recurse -Force
-          New-WSManInstance -ResourceURI winrm/config/Listener -SelectorSet @{Address='*';Transport='HTTPS'} -ValueSet @{Hostname='localhost';CertificateThumbprint=$cert.Thumbprint} | Out-Null
+          $thumb = $cert.Thumbprint
+          winrm create "winrm/config/Listener?Address=*+Transport=HTTPS" "@{Hostname=`\"localhost`\";CertificateThumbprint=`\"$thumb`\"}"
+          if ($LASTEXITCODE -ne 0) { throw 'cannot create the HTTPS listener' }
           winrm set winrm/config/service/auth '@{Basic="true"}' | Out-Null
           winrm set winrm/config/service '@{AllowUnencrypted="false"}' | Out-Null
           New-NetFirewallRule -DisplayName imas-winrm-https -Direction Inbound -LocalPort 5986 -Protocol TCP -Action Allow | Out-Null
@@ -112,7 +113,7 @@ jobs:
           $b64 = [Convert]::ToBase64String($cert.RawData, 'InsertLineBreaks')
           "-----BEGIN CERTIFICATE-----`n$b64`n-----END CERTIFICATE-----`n" | Set-Content -Path $ca -Encoding ascii -NoNewline
           @(
-            "IMAS_REQUIRE_REAL=1",
+            "IMAS_REQUIRE_REAL_WINRM=1",
             "IMAS_TEST_WINRM_HOST=localhost",
             "IMAS_TEST_WINRM_USER=imasd",
             "IMAS_TEST_WINRM_PASSWORD=$pw",

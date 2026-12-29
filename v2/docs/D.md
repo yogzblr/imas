@@ -12,7 +12,7 @@ Without real services, the tests use an in-process SSH server (`fakessh_test.go`
 the same on every platform) and a scripted fake of a Windows host for the
 `become` flow. Tests against real services are in `real_test.go`; they skip
 unless their variables are set, and fail instead of skipping when
-`IMAS_REQUIRE_REAL=1` (CI sets it, see `.github/workflows/v2-D.yml`).
+`IMAS_REQUIRE_REAL_SSH=1` or `IMAS_REQUIRE_REAL_WINRM=1` (CI sets them, see `.github/workflows/v2-D.yml`).
 
 | Variable | Meaning |
 |---|---|

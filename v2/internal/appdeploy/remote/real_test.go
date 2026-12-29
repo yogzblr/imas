@@ -1,7 +1,7 @@
 package remote
 
 // Tests against real services. CI starts them and sets the variables below;
-// without them a test is skipped, unless IMAS_REQUIRE_REAL=1, which CI sets.
+// without them a test is skipped, unless IMAS_REQUIRE_REAL_SSH=1 or IMAS_REQUIRE_REAL_WINRM=1, which CI sets.
 
 import (
 	"context"
@@ -12,13 +12,13 @@ import (
 	"time"
 )
 
-func realEnv(t *testing.T, names ...string) map[string]string {
+func realEnv(t *testing.T, require string, names ...string) map[string]string {
 	t.Helper()
 	m := map[string]string{}
 	for _, n := range names {
 		m[n] = os.Getenv(n)
 		if m[n] == "" {
-			if os.Getenv("IMAS_REQUIRE_REAL") == "1" {
+			if os.Getenv(require) == "1" {
 				t.Fatalf("%s is not set, and this run needs the real service", n)
 			}
 			t.Skipf("%s is not set", n)
@@ -28,7 +28,7 @@ func realEnv(t *testing.T, names ...string) map[string]string {
 }
 
 func TestRealSSH(t *testing.T) {
-	e := realEnv(t, "IMAS_TEST_SSH_ADDR", "IMAS_TEST_SSH_USER", "IMAS_TEST_SSH_KEY", "IMAS_TEST_SSH_KNOWN_HOSTS")
+	e := realEnv(t, "IMAS_REQUIRE_REAL_SSH", "IMAS_TEST_SSH_ADDR", "IMAS_TEST_SSH_USER", "IMAS_TEST_SSH_KEY", "IMAS_TEST_SSH_KNOWN_HOSTS")
 	base := func() map[string]any {
 		return map[string]any{"hosts": e["IMAS_TEST_SSH_ADDR"], "user": e["IMAS_TEST_SSH_USER"], "key": e["IMAS_TEST_SSH_KEY"], "known_hosts": e["IMAS_TEST_SSH_KNOWN_HOSTS"]}
 	}
@@ -118,7 +118,7 @@ func TestRealSSH(t *testing.T) {
 }
 
 func TestRealWinRM(t *testing.T) {
-	e := realEnv(t, "IMAS_TEST_WINRM_HOST", "IMAS_TEST_WINRM_USER", "IMAS_TEST_WINRM_PASSWORD", "IMAS_TEST_WINRM_CA")
+	e := realEnv(t, "IMAS_REQUIRE_REAL_WINRM", "IMAS_TEST_WINRM_HOST", "IMAS_TEST_WINRM_USER", "IMAS_TEST_WINRM_PASSWORD", "IMAS_TEST_WINRM_CA")
 	env := testEnv(t)
 	with := func(kv ...any) map[string]any {
 		m := map[string]any{"hosts": e["IMAS_TEST_WINRM_HOST"], "user": e["IMAS_TEST_WINRM_USER"], "password": e["IMAS_TEST_WINRM_PASSWORD"], "ca_file": e["IMAS_TEST_WINRM_CA"]}
