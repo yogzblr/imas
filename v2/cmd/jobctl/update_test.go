@@ -1,12 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"encoding/json"
 	"github.com/yogzblr/imas/v2/internal/settings"
 	"github.com/yogzblr/imas/v2/internal/updater"
 )
