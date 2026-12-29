@@ -52,6 +52,8 @@ type winrmUpload struct {
 // characters encoded is uploaded and run from a file.
 const maxEncodedLine = 6000
 
+const winrmPollTimeout = "PT3S"
+
 type winrmAction struct{}
 
 func (winrmAction) Check(with map[string]any) error {
@@ -169,7 +171,11 @@ func (a *winrmArgs) client(ca []byte, host string) (*winrm.Client, error) {
 	timeout := a.Timeout.or(60 * time.Second)
 	// Insecure is never set: the certificate is always verified.
 	ep := winrm.NewEndpoint(h, port, a.Protocol == "https", false, ca, nil, nil, timeout)
-	params := winrm.NewParameters("PT"+fmt.Sprint(int(timeout.Seconds()))+"S", "en-US", 153600)
+	// The operation timeout is how long one poll for output may wait. NTLM and
+	// Kerberos use one HTTP connection, on which a poll blocks every request
+	// behind it, stdin included, so it is kept short. "timeout" is the
+	// connection timeout above.
+	params := winrm.NewParameters(winrmPollTimeout, "en-US", 153600)
 	switch a.Auth {
 	case "ntlm":
 		if a.Protocol == "http" {
