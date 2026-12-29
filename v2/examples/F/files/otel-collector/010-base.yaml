@@ -1,0 +1,13 @@
+extensions:
+  health_check:
+    endpoint: 127.0.0.1:13133
+receivers:
+  nop:
+exporters:
+  nop:
+service:
+  extensions: [health_check]
+  pipelines:
+    traces:
+      receivers: [nop]
+      exporters: [nop]
