@@ -1,7 +1,8 @@
 name: v2 stream A (service and run_as)
 
 # Checks that need root or an Administrator: install, start, stop and uninstall
-# the real service (check 10), and run_as with a real user switch (step 4).
+# the real service (check 10), run_as with a real user switch (step 4), and the
+# updater against that service (check 9, stream I).
 # Everything else of stream A runs in v2-agent.yml.
 
 on:
@@ -39,8 +40,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo env "PATH=$PATH" "HOME=$HOME" IMAS_TEST_SERVICE=1 CGO_ENABLED=0 \
-            go test -count=1 -v -run 'TestACheck10Service|TestARunAsLinux' ./e2e
+            go test -count=1 -v -run 'TestACheck10Service|TestARunAsLinux|TestICheck9' ./e2e
       # The Windows runner's account is an Administrator.
       - name: Windows, as Administrator
         if: runner.os == 'Windows'
-        run: IMAS_TEST_SERVICE=1 CGO_ENABLED=0 go test -count=1 -v -run 'TestACheck10Service' ./e2e
+        run: IMAS_TEST_SERVICE=1 CGO_ENABLED=0 go test -count=1 -v -run 'TestACheck10Service|TestICheck9' ./e2e

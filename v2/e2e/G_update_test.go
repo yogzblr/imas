@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -46,7 +45,7 @@ func copyExe(t *testing.T, src, dst string) {
 // Check 9, the part that needs no service: a bad signature, bad hash, unknown
 // key, wrong ring or tenant, downgrade and failing self-test change nothing.
 // These run the real updater and jobctl on both platforms; no job runs. A
-// good update needs the service controller (stream A) and is stream I's.
+// good update needs an installed service (I_update_test.go).
 func TestCheck9BadUpdatesChangeNothing(t *testing.T) {
 	e := New(t)
 	installed := e.Path("bin/" + Exe("agent"))
@@ -98,15 +97,10 @@ func TestCheck9BadUpdatesChangeNothing(t *testing.T) {
 	check("failing self-test")
 
 	// The positive control: a good update gets as far as the service, which
-	// is not built yet, and stops there with nothing changed.
+	// is not installed here, and stops with nothing changed. With a service
+	// it goes through (I_update_test.go).
 	good := mk("good", "-version", "1.1.0")
 	msg := apply(good)
-	// Windows cannot run the agent's child until stream A (step 2), so there
-	// the real agent's selftest fails first. Stream I removes this exception.
-	if runtime.GOOS == "windows" && strings.Contains(msg, "selftest failed") {
-		check("good update, Windows selftest")
-		return
-	}
 	if !strings.Contains(msg, "service") {
 		t.Fatalf("a good update should stop at the service: %s", msg)
 	}
