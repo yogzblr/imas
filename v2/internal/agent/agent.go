@@ -10,10 +10,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sync"
 	"time"
 
 	"github.com/yogzblr/imas/v2/internal/actions"
 	"github.com/yogzblr/imas/v2/internal/envelope"
+	"github.com/yogzblr/imas/v2/internal/lock"
 	"github.com/yogzblr/imas/v2/internal/payload"
 	"github.com/yogzblr/imas/v2/schemas"
 )
@@ -26,16 +28,68 @@ var jobIDPattern = regexp.MustCompile(`^[A-Za-z0-9-]{8,64}$`)
 // tree when ctx ends.
 type Executor func(context.Context, actions.Request) (actions.Response, error)
 
-// Run handles one job record. An error means the job was refused before it
-// could be trusted or had already been taken, and no result is produced.
-// Otherwise the returned bytes are the signed result, whatever its status.
+// Runner handles job records: it verifies, records and runs them, and lets a
+// cancel job stop the executor job that is running. One Runner serves both
+// lanes; the caller runs at most one job per lane at a time.
+type Runner struct {
+	Config Config
+	Exec   Executor
+	Now    func() time.Time
+
+	jobs *dirs
+	mu   sync.Mutex
+	cur  *running
+}
+
+// running is the executor job in progress.
+type running struct {
+	id      string
+	attempt int
+	cancel  context.CancelCauseFunc
+	done    chan struct{}
+}
+
+var errCancelled = errors.New("cancelled by a cancel job")
+
+// cancelWait bounds how long a cancel waits for its target to finish.
+const cancelWait = 30 * time.Second
+
+// NewRunner returns a Runner. now may be nil.
+func NewRunner(c Config, run Executor, now func() time.Time) *Runner {
+	if now == nil {
+		now = time.Now
+	}
+	root := c.JobDir
+	if root == "" {
+		root = filepath.Join(c.StateDir, "jobs")
+	}
+	return &Runner{Config: c, Exec: run, Now: now, jobs: newDirs(root)}
+}
+
+// Sweep removes job directories that no running job owns.
+func (r *Runner) Sweep() error { return r.jobs.sweep() }
+
+// Run handles one job record of either lane, for "agent run".
 func Run(ctx context.Context, c Config, record []byte, run Executor, now func() time.Time) ([]byte, error) {
+	return NewRunner(c, run, now).Handle(ctx, record, "")
+}
+
+// Handle handles one job record. lane, if not empty, is the lane the record
+// arrived on: a job signed for the other lane is refused. An error means the
+// job was refused before it could be trusted or had already been taken, and no
+// result is produced. Otherwise the returned bytes are the signed result,
+// whatever its status.
+func (r *Runner) Handle(ctx context.Context, record []byte, lane string) ([]byte, error) {
+	c := r.Config
 	j, err := envelope.VerifyJob(record, c.JobKeys)
 	if err != nil {
 		return nil, fmt.Errorf("refused: %w", err)
 	}
-	if err := check(c, j, now()); err != nil {
+	if err := check(c, j, r.Now()); err != nil {
 		return nil, fmt.Errorf("refused: %w", err)
+	}
+	if lane != "" && j.Lane != lane {
+		return nil, fmt.Errorf("refused: a %s job arrived on the %s lane", j.Lane, lane)
 	}
 	key, ok := c.EncKeys[j.Payload.KeyID]
 	if !ok {
@@ -52,10 +106,15 @@ func Run(ctx context.Context, c Config, record []byte, run Executor, now func() 
 
 	res := envelope.Result{
 		JobID: j.JobID, Attempt: j.Attempt, Tenant: j.Tenant, AgentID: j.AgentID,
-		Type: j.Type, StartedAt: now().UTC().Truncate(time.Second), Version: 1,
+		Type: j.Type, StartedAt: r.Now().UTC().Truncate(time.Second), Version: 1,
 	}
-	resp := execute(ctx, c, j, plain, run, &res)
-	res.FinishedAt = now().UTC().Truncate(time.Second)
+	var resp actions.Response
+	if j.Type == envelope.TypeCancel {
+		resp = r.cancel(ctx, j, plain, &res)
+	} else {
+		resp = r.execute(ctx, j, plain, &res)
+	}
+	res.FinishedAt = r.Now().UTC().Truncate(time.Second)
 	res.ExitCode = resp.ExitCode
 
 	body, err := encode(&resp)
@@ -105,37 +164,109 @@ func check(c Config, j envelope.Job, now time.Time) error {
 	return envelope.CheckLane(j)
 }
 
-func execute(ctx context.Context, c Config, j envelope.Job, plain []byte, run Executor, res *envelope.Result) actions.Response {
+// cancel stops the running executor job if the target matches it. The target
+// reports "cancelled" and the cancel succeeds; otherwise the cancel fails with
+// the reason "not_running". The cancel waits until the target's processes and
+// directory are gone.
+func (r *Runner) cancel(ctx context.Context, j envelope.Job, plain []byte, res *envelope.Result) actions.Response {
+	if err := schemas.Validate(schemas.Cancel, plain); err != nil {
+		res.Status = "failed"
+		return actions.Response{ExitCode: -1, Error: err.Error()}
+	}
+	r.mu.Lock()
+	cur := r.cur
+	if cur == nil || cur.id != j.Target.JobID || cur.attempt != j.Target.Attempt {
+		r.mu.Unlock()
+		reason := "not_running"
+		res.Status, res.Reason = "failed", &reason
+		return actions.Response{ExitCode: -1, Error: "the target job is not running"}
+	}
+	cur.cancel(errCancelled)
+	r.mu.Unlock()
+	select {
+	case <-cur.done:
+		res.Status = "succeeded"
+		return actions.Response{}
+	case <-time.After(cancelWait):
+		res.Status = "failed"
+		return actions.Response{ExitCode: -1, Error: "the target job did not stop in time"}
+	case <-ctx.Done():
+		res.Status = "failed"
+		return actions.Response{ExitCode: -1, Error: "interrupted"}
+	}
+}
+
+func (r *Runner) execute(ctx context.Context, j envelope.Job, plain []byte, res *envelope.Result) actions.Response {
+	c := r.Config
 	fail := func(msg string) actions.Response {
 		res.Status = "failed"
 		return actions.Response{ExitCode: -1, Error: msg}
 	}
-	if j.Type == envelope.TypeCancel {
-		if err := schemas.Validate(schemas.Cancel, plain); err != nil {
-			return fail(err.Error())
+	failExec := func(err error) actions.Response {
+		var ee *ExecError
+		if errors.As(err, &ee) {
+			reason := ee.Reason
+			res.Reason = &reason
 		}
-		// Step 9 (stream A) stops the target and reports "not_running".
-		return fail("cancel is not built")
+		return fail(err.Error())
 	}
-	// run_as is not built yet. Never fall back to the agent's own rights.
+	// A job that asks for a user it cannot be run as is never run as anyone
+	// else.
+	var sw *userSwitch
 	if j.Policy.RunAs != nil {
-		reason := "user_switch_failed"
-		res.Reason = &reason
-		return fail("run_as is not supported by this build")
+		var err error
+		if sw, err = resolveUser(*j.Policy.RunAs); err != nil {
+			return failExec(err)
+		}
 	}
 	req, err := payload.Request(j.Type, plain, c.AllowedActions)
 	if err != nil {
 		return fail(err.Error())
 	}
-	req.Job = actions.Job{ID: j.JobID, Attempt: j.Attempt, Allowed: c.AllowedActions}
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(j.Limits.TimeoutSeconds)*time.Second)
+	// Executor jobs hold the lock shared, so that an update waits for them.
+	if c.LockFile != "" {
+		l, err := lock.Shared(ctx, c.LockFile)
+		if err != nil {
+			return fail("lock: " + err.Error())
+		}
+		defer l.Unlock()
+	}
+	dir, release, err := r.jobs.create(j.JobID, j.Attempt)
+	if err != nil {
+		return fail("job directory: " + err.Error())
+	}
+	// Removed on every end path, and before a cancel is answered.
+	run := &running{id: j.JobID, attempt: j.Attempt, done: make(chan struct{})}
+	jobCtx, cancelJob := context.WithCancelCause(ctx)
+	run.cancel = cancelJob
+	r.mu.Lock()
+	r.cur = run
+	r.mu.Unlock()
+	defer func() {
+		cancelJob(nil)
+		release()
+		r.mu.Lock()
+		r.cur = nil
+		r.mu.Unlock()
+		close(run.done)
+	}()
+	if err := giveDir(dir, sw); err != nil {
+		return failExec(&ExecError{Reason: ReasonUserSwitchFailed, Err: fmt.Errorf("job directory: %w", err)})
+	}
+
+	req.Job = actions.Job{ID: j.JobID, Attempt: j.Attempt, Allowed: c.AllowedActions, Dir: dir}
+	tctx, cancel := context.WithTimeout(withUser(jobCtx, sw), time.Duration(j.Limits.TimeoutSeconds)*time.Second)
 	defer cancel()
-	resp, err := run(ctx, req)
+	resp, err := r.Exec(tctx, req)
 	switch {
-	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+	case context.Cause(jobCtx) == errCancelled:
+		res.Status, resp.ExitCode, resp.Error = "cancelled", -1, "job cancelled"
+	case errors.Is(tctx.Err(), context.DeadlineExceeded):
 		res.Status, resp.ExitCode, resp.Error = "timed_out", -1, "job timed out"
+	case ctx.Err() != nil:
+		res.Status, resp.ExitCode, resp.Error = "cancelled", -1, "agent is stopping"
 	case err != nil:
-		return fail("executor: " + err.Error())
+		return failExec(fmt.Errorf("executor: %w", err))
 	case resp.ExitCode == 0 && resp.Error == "":
 		res.Status = "succeeded"
 	default:
