@@ -1,0 +1,87 @@
+name: v2 stream E (kube and helm actions)
+
+# Stream E's package on its own, on both operating systems, and against a real
+# cluster. The agent's jobs do not run on Windows until stream A has merged, so
+# the Windows run tests the package directly; the end-to-end Windows jobs are
+# stream I's (see v2/docs/E.md).
+
+on:
+  push:
+    paths:
+      - "v2/internal/appdeploy/kube/**"
+      - "v2/internal/appdeploy/registry/**"
+      - ".github/workflows/v2-E.yml"
+  pull_request:
+    branches: [main, v2-agent]
+    paths:
+      - "v2/internal/appdeploy/kube/**"
+      - "v2/internal/appdeploy/registry/**"
+      - ".github/workflows/v2-E.yml"
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+    working-directory: v2
+
+jobs:
+  package:
+    name: Package tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: v2/go.sum
+      - name: gofmt
+        run: |
+          out=$(gofmt -l internal/appdeploy/kube)
+          if [ -n "$out" ]; then echo "not formatted:"; echo "$out"; exit 1; fi
+      - name: go vet
+        run: go vet ./internal/appdeploy/...
+      - name: go test (race)
+        if: runner.os == 'Linux'
+        run: CGO_ENABLED=1 go test -race -count=1 -v ./internal/appdeploy/kube/ ./internal/appdeploy/registry/
+      - name: go test
+        if: runner.os == 'Windows'
+        run: CGO_ENABLED=0 go test -count=1 -v ./internal/appdeploy/kube/ ./internal/appdeploy/registry/
+
+  kind:
+    name: Real cluster (kind)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: v2/go.sum
+      # kind and docker are on the runner image. Two nodes, so that a node can
+      # be drained.
+      - name: Create the cluster
+        run: |
+          kind version
+          cat >"$RUNNER_TEMP/kind.yaml" <<'YAML'
+          kind: Cluster
+          apiVersion: kind.x-k8s.io/v1alpha4
+          nodes:
+            - role: control-plane
+            - role: worker
+          YAML
+          kind create cluster --name imas-e --config "$RUNNER_TEMP/kind.yaml" --wait 180s
+          kind get kubeconfig --name imas-e >"$RUNNER_TEMP/kubeconfig"
+          chmod 600 "$RUNNER_TEMP/kubeconfig"
+          echo "IMAS_TEST_KUBECONFIG=$RUNNER_TEMP/kubeconfig" >>"$GITHUB_ENV"
+      - name: go test against the cluster
+        run: CGO_ENABLED=0 go test -count=1 -v -timeout 20m -run 'TestKind$' ./internal/appdeploy/kube/
+      - name: Cluster state on failure
+        if: failure()
+        run: |
+          kubectl --kubeconfig "$IMAS_TEST_KUBECONFIG" get pods -A || true
+          kubectl --kubeconfig "$IMAS_TEST_KUBECONFIG" get events -A --sort-by=.lastTimestamp | tail -40 || true
