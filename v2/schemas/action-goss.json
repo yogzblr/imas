@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "type action, action goss",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "action": {
+      "const": "goss"
+    },
+    "with": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "gossfile": {
+          "type": "string",
+          "minLength": 1
+        },
+        "vars": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "gossfile"
+      ]
+    }
+  },
+  "required": [
+    "action",
+    "with"
+  ]
+}

@@ -1,0 +1,10 @@
+type: action
+timeout_seconds: 30
+payload:
+  action: run_sql
+  with:
+    driver: mysql
+    dsn: "app@tcp(127.0.0.1:3306)/app?tls=true"
+    query: "SELECT ? AS n"
+    params: [1]
+    max_rows: 100

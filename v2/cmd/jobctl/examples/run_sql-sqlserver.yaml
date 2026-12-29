@@ -1,0 +1,10 @@
+type: action
+timeout_seconds: 30
+payload:
+  action: run_sql
+  with:
+    driver: sqlserver
+    dsn: "sqlserver://app@127.0.0.1?database=app"
+    query: "SELECT @p1 AS n"
+    params: [1]
+    max_rows: 100

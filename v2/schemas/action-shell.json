@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "type action, action shell",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "action": {
+      "const": "shell"
+    },
+    "with": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "type": "string",
+          "minLength": 1
+        },
+        "dir": {
+          "type": "string"
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "shell": {
+          "enum": [
+            "powershell",
+            "cmd"
+          ],
+          "description": "Windows only; default powershell"
+        }
+      },
+      "required": [
+        "command"
+      ]
+    }
+  },
+  "required": [
+    "action",
+    "with"
+  ]
+}

@@ -1,0 +1,9 @@
+name: Install
+jobs:
+  - name: greet
+    steps:
+      - name: say
+        uses: shell
+        output: said
+        with:
+          command: echo {{ params.greeting }}

@@ -1,0 +1,7 @@
+# Run one command. On Windows it runs in PowerShell.
+type: action
+timeout_seconds: 60
+payload:
+  action: shell
+  with:
+    command: echo hello

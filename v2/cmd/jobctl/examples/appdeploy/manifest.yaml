@@ -1,0 +1,11 @@
+name: example
+version: 1.0.0
+description: Writes a greeting to a file.
+default_workflow: install
+params:
+  greeting:
+    type: string
+    default: hello
+    description: The text to write.
+workflows:
+  install: install.yaml
