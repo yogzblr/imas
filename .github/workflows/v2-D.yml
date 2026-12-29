@@ -105,8 +105,8 @@ jobs:
           # The image may already have an HTTPS listener, with a certificate we do not hold.
           Get-ChildItem WSMan:\localhost\Listener | Where-Object { $_.Keys -match 'Transport=HTTPS' } | Remove-Item -Recurse -Force
           New-WSManInstance -ResourceURI winrm/config/Listener -SelectorSet @{Address='*';Transport='HTTPS'} -ValueSet @{Hostname='localhost';CertificateThumbprint=$cert.Thumbprint} | Out-Null
-          winrm set winrm/config/service/auth '@{Basic="true"}' | Out-Null
-          winrm set winrm/config/service '@{AllowUnencrypted="false"}' | Out-Null
+          Set-Item WSMan:\localhost\Service\Auth\Basic -Value $true
+          Set-Item WSMan:\localhost\Service\AllowUnencrypted -Value $false
           New-NetFirewallRule -DisplayName imas-winrm-https -Direction Inbound -LocalPort 5986 -Protocol TCP -Action Allow | Out-Null
           Restart-Service WinRM
           $ca = Join-Path $env:RUNNER_TEMP 'winrm-ca.pem'
