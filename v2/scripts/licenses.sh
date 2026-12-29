@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Scans every module linked for linux and windows, including the pinned ones
-# not imported yet (build tag "deps").
+# Scans every module linked for linux and windows.
 #
 #   scripts/licenses.sh write   regenerate LICENSES.md
 #   scripts/licenses.sh check   fail on another licence or a stale LICENSES.md
@@ -12,7 +11,7 @@ cd "$(dirname "$0")/.."
 
 allowed=Apache-2.0,MIT,BSD-2-Clause,BSD-3-Clause,ISC,MPL-2.0
 module=github.com/yogzblr/imas/v2
-export CGO_ENABLED=0 GOFLAGS=-tags=deps LC_ALL=C
+export CGO_ENABLED=0 LC_ALL=C
 mode=${1:-check}
 case $mode in write | check) ;; *) echo "usage: $0 write|check" >&2; exit 2 ;; esac
 tool=$(command -v go-licenses || echo "$(go env GOPATH)/bin/go-licenses")
