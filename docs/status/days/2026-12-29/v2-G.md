@@ -1,0 +1,1 @@
+change: v2 stream G: updater (signed, sealed release manifest, staged binary, exclusive lock, swap, health check, rollback, crash recovery) and `jobctl update`; ready for review, draft PR into v2-agent.
