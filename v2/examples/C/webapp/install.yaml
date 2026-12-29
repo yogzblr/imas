@@ -1,0 +1,44 @@
+name: Install webapp
+jobs:
+  - name: prepare
+    steps:
+      - name: make directory
+        uses: file
+        with:
+          action: mkdir
+          path: "{{ params.dest }}"
+
+  - name: configure
+    needs: [prepare]
+    steps:
+      - name: render config
+        uses: template
+        with:
+          src: templates/app.conf.j2
+          dest: "{{ params.dest }}/app.conf"
+          vars:
+            greeting: hello
+      - name: copy settings
+        uses: file
+        with:
+          action: copy
+          src: files/settings.yaml
+          dest: "{{ params.dest }}/settings.yaml"
+      - name: set port
+        uses: config-patch
+        with:
+          file: "{{ params.dest }}/settings.yaml"
+          operations:
+            - path: server.port
+              json_value: "{{ params.port }}"
+            - path: server.upstreams
+              json_value: '{{ params.hosts | to_json }}'
+
+  - name: report
+    needs: [configure]
+    steps:
+      - name: show
+        uses: shell
+        output: shown
+        with:
+          command: echo "configured for {{ params.hosts | length }} hosts"

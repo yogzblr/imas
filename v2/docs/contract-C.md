@@ -1,0 +1,131 @@
+# Contract notes: stream C
+
+Choices made where `BUILD.md` is silent, and every place this build differs from
+or extends it. Each is the narrower choice.
+
+## Bundles
+
+- `inline`, `url`, `git` and `oci` are all implemented. `url` and `git` take
+  `https://` only; `url` follows redirects only to `https://`, and a request
+  carries no credentials. A wrong or missing `sha256` stops the job before
+  anything is unpacked.
+- A bundle may not hold a link of any kind. `file unarchive` may extract
+  symbolic links whose target stays inside the destination (release archives
+  have them); hard links, devices and links that leave are refused in both.
+- `git`: the commit must be a full hash. The commit is fetched alone when the
+  server allows it, otherwise the branches are fetched. The `.git` directory is
+  removed and the tree must hold only files and directories.
+- `oci`: anonymous access only; the manifest must be addressed by `sha256`, hold
+  exactly one layer, and the layer must be `application/vnd.oci.image.layer.v1.tar+gzip`.
+  There is no way to give registry credentials. Not run against a real registry
+  (the test registry is a local fake).
+- Limits: inline 5,000,000 bytes, url 128 MiB, layer 128 MiB, 100,000 entries
+  and 1 GiB unpacked.
+
+## Parameters and secrets
+
+- A secret must be declared in the manifest as a `string` parameter and may not
+  also be given in `params`. An undeclared parameter is refused.
+- Values given by the payload: `int`, `bool`, `string` and `list`. A string for
+  an `int` or `bool` parameter is converted; a `list` given as a string is split
+  on commas.
+- Every error, log line, report field and plan text is passed through the job's
+  masker. Secrets reach the child only through the payload; no secret is written
+  to disk by the engine. A secret that a step writes into a file (a `template`
+  with the secret in it, a `shell` command) is the job's own act.
+
+## Templates (two passes)
+
+The workflow file is rendered once before it is parsed; each step's `with` is
+rendered again just before the step runs, with the outputs so far.
+
+- A tag is **kept for the second pass**, not rendered in the first, when it uses
+  `steps`, any secret, or a value that is not plain text (a value with a quote,
+  a colon and a space, `#`, a newline, a brace, a backslash and so on, which is
+  also every Windows path). This is what stops a parameter from adding YAML
+  structure or a template to the workflow. The result is that such values work
+  **inside a step's `with`** and nowhere else: a kept tag in a job name, `needs`,
+  step name, `uses`, `output`, `retry_delay` or `timeout` is an error, and so is
+  a block tag (`{% if %}`, `{% for %}`) that uses one. Plain-text parameters are
+  unrestricted.
+- A value that comes out of the first pass is rendered again in the second.
+  To write the literal text `{{ x }}` into a `with`, set
+  `template_delimiters: alternative` in the manifest, which makes `{< >}`,
+  `{<% %>}` and `{<# #>}` the delimiters and leaves `{{ }}` as text.
+- Undefined values are errors. `include`, `extends`, `import` and `from` do not
+  exist, so a template can read no file; `file_content` reads inside the bundle
+  only.
+- `{{ }}` always produces text. Actions in this package convert a string to a
+  number or boolean field and a number to a string field; `config-patch` takes
+  typed values from `json_value` (below).
+- `steps.<key>` is the step's stdout, parsed when it is a JSON object or array
+  (`steps.<key>.<field>`); other output stays text. It is never rendered.
+- gonja: a conditional expression nested in another must be in parentheses.
+  `'a' if x else 'b' if y else 'c'` is a parse error (never a wrong answer);
+  write `'a' if x else ('b' if y else 'c')`. Tested in `tmpl/tmpl_test.go`.
+- `indent(n)` indents every non-empty line (the Helm behaviour, not Jinja's
+  skip-the-first-line); `nindent(n)` starts with a newline. `trim` removes all
+  surrounding white space.
+
+## Actions
+
+- `shell`: `sh -c` on Unix; `powershell.exe -NoProfile -NonInteractive -Command`
+  on Windows. The environment is the minimal one the engine builds plus the
+  step's `env`. The process leads its own group (Unix) or is ended with
+  `taskkill /T` (Windows) when the step ends; the job's Job Object (stream A) is
+  the backstop. A failing step's error holds the exit status and the last line
+  of stderr (at most 300 bytes), masked.
+- `http`, `run_sql`: the step's `with` is the agent action's arguments and the
+  step output is that action's result as JSON. They call stream B's `Run`; they
+  fail with "not built" until B merges. Header values and the DSN are added to
+  the masker.
+- `download`: `https` only, no credentials in the URL, redirects only to
+  `https`, and `headers` are dropped on a redirect to another host. The file is
+  written beside the destination and renamed after the checksum matches.
+  `checksum` is optional, as in `BUILD.md`; the step output records the SHA-256
+  it computed. Limit 4 GiB.
+- `file`: relative paths start in the bundle (`dest` too). A relative `src` is
+  read through the bundle's root, so `..` and links cannot leave it. `mode` is
+  octal text (`"0755"`) or the number YAML gives for `0755`; a number above 0777
+  is refused as a likely decimal mistake, and setuid, setgid and sticky are not
+  supported. `remove` refuses a filesystem root and the bundle directory.
+  `chmod` is an error on Windows. `archive` writes zip and tar.gz.
+- `git`: `https` only, `go-git`, no `git` binary and no host git configuration.
+  `ref` may be a branch, a tag, a `refs/` name or a full commit hash; `depth`
+  defaults to 1. `dest` must be empty or new. The step output is
+  `{"commit","dest"}`.
+- `template`: **extension** of `BUILD.md`: files render with the same context as
+  a `with` (`params`, `steps`, `manifest_dir`, `env`) plus `vars`, using the
+  manifest's delimiters. A new file gets mode 0600 because it may hold a secret;
+  an existing file keeps its mode.
+- `config-patch`: YAML keeps comments, order, quoting of text and the file's
+  indent; JSON keeps the layout of what it does not touch (a new key is
+  appended in compact form); TOML loses comments. A path is `a.b[0].c` with `\.`
+  for a dot. `index == length` appends; further is an error. Deleting a missing
+  path is not an error. **Extension:** an operation takes exactly one of `value`
+  (text stays text), `json_value` (a JSON document, typed), or `delete: true`.
+  The file must exist. An operation list that changes nothing leaves the file
+  untouched, and a failing list changes nothing.
+
+## Result
+
+`output` is `{"workflow","mode","layers","steps","outputs"}`. Besides
+`succeeded`, `failed` and `ignored`, a step's status can be `skipped` (a
+failure or cancel came first), `cancelled` and, in plan mode, `planned`. A step
+row has `retries` and, in plan mode, `plan`. `outputs` holds each output key's
+stdout; the oldest is dropped first when the whole is over 1 MiB and
+`truncated` is set. The job's exit code is 1 and `error` names the first
+failing job and step when any step failed.
+
+## Plan mode
+
+Nothing runs. The actions here do not implement `registry.Planner`, so a plan
+of a bundle that uses only them lists layers, jobs, steps and retries and
+nothing more. A step whose `with` needs an output of an earlier step is listed
+with a note. Stream E's `helm` and `kube-apply` show diffs through `Planner`.
+The mode, bundle, allowlist and `with` checks run exactly as in run mode.
+
+## Allowlist
+
+Every step's `uses` must be in the agent's `allowed_actions` (stream 0's
+rule); that is checked for all steps before the first runs.

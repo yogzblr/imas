@@ -1,0 +1,5 @@
+# {{ vars.greeting }}
+listen = {{ params.port }}
+{% for h in params.hosts %}upstream = {{ h }}
+{% endfor %}{% if params.api_token is defined %}token = {{ params.api_token }}
+{% endif %}
