@@ -43,6 +43,14 @@ Each action runs in a copy of the binary (`agent __exec`), started per job.
   through: tokens, proxy settings, the service manager's variables. With
   `run_as`, `HOME`, `USER` and `LOGNAME` are the target user's. A job's own
   `env` is added on top by `shell`. See `agent.ChildEnv`.
+- **PowerShell module cache** (Windows). `PSModuleAnalysisCachePath` is the
+  host's own value, or else the cache under the agent account's
+  `LOCALAPPDATA`. The child's `LOCALAPPDATA` is the job directory, so without
+  this every job rebuilt the cache: 22 to 32 s on a GitHub runner, against
+  0.4 s with it. On a host where the cache was never built, jobs stay slow
+  until one PowerShell process of that account lives about 10 s after its
+  first command, which is when PowerShell saves it. The agent does not warm
+  it.
 - **Working directory** is the job's directory unless the job names `dir`.
 - **Job directory.** `<job_dir>/<job_id>-<attempt>` (default
   `<state_dir>/jobs`), mode 0700, removed on every end path, including timeout,

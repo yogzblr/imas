@@ -88,7 +88,7 @@ func TestAChildEnvironmentIsMinimal(t *testing.T) {
 	allowed := map[string]bool{}
 	for _, k := range strings.Fields("PATH LANG HOME TMPDIR TMP TEMP PWD SHLVL _ OLDPWD " +
 		"SYSTEMROOT WINDIR COMSPEC PATHEXT SYSTEMDRIVE PROGRAMFILES PROGRAMFILES(X86) PROGRAMW6432 PROGRAMDATA " +
-		"ALLUSERSPROFILE PROCESSOR_ARCHITECTURE NUMBER_OF_PROCESSORS OS USERPROFILE APPDATA LOCALAPPDATA PSMODULEPATH") {
+		"ALLUSERSPROFILE PROCESSOR_ARCHITECTURE NUMBER_OF_PROCESSORS OS USERPROFILE APPDATA LOCALAPPDATA PSMODULEPATH PSMODULEANALYSISCACHEPATH") {
 		allowed[k] = true
 	}
 	for k := range got {
@@ -97,6 +97,13 @@ func TestAChildEnvironmentIsMinimal(t *testing.T) {
 		}
 	}
 	jobs := e.Path(filepath.Join("state", "jobs"))
+	// A module cache in the job directory makes every PowerShell job rebuild
+	// it, which outlasted TestACheck3Timeout.
+	if runtime.GOOS == "windows" {
+		if c := got["PSMODULEANALYSISCACHEPATH"]; c == "" || strings.HasPrefix(c, jobs) {
+			t.Errorf("PSModuleAnalysisCachePath=%q is not a cache that outlives the job", c)
+		}
+	}
 	for _, k := range []string{"TMP", "TEMP"} {
 		if !strings.HasPrefix(got[k], jobs) {
 			t.Errorf("%s=%q is not in the job directory %s", k, got[k], jobs)

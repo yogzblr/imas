@@ -19,6 +19,16 @@ func baseEnv(env map[string]string, dir, home string, _ *userSwitch) {
 			env[k] = v
 		}
 	}
+	// PowerShell's cache of which module holds which command. Without this it
+	// looks under LOCALAPPDATA, which is the job's own empty directory, and
+	// rebuilds the cache in every job: over 20 s on a host with many modules,
+	// and a short job exits before the cache is saved. Point it where
+	// PowerShell keeps it for this account outside the agent.
+	if v := os.Getenv("PSModuleAnalysisCachePath"); v != "" {
+		env["PSModuleAnalysisCachePath"] = v
+	} else if v := os.Getenv("LOCALAPPDATA"); v != "" {
+		env["PSModuleAnalysisCachePath"] = v + `\Microsoft\Windows\PowerShell\ModuleAnalysisCache`
+	}
 	if home != "" {
 		env["USERPROFILE"], env["APPDATA"], env["LOCALAPPDATA"] = home, home, home
 	}
