@@ -1,10 +1,5 @@
-//go:build !windows
-
 // Stream B end-to-end: http, run_sql and goss through jobctl and the real agent
-// binary. Windows jobs cannot run until stream A merges, so the Windows runs of
-// these are stream I's; the packages themselves are tested on Windows by
-// .github/workflows/v2-B.yml. Remove the build constraint when stream I adds
-// them (listed in the pull request).
+// binary, on Linux and Windows.
 package e2e
 
 import (
@@ -12,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -172,5 +168,45 @@ func TestBAllowlist(t *testing.T) {
 		if res == nil || res.Status != "failed" || !strings.Contains(res.Body.Error, "not allowed") {
 			t.Errorf("%s: %+v", name, res)
 		}
+	}
+}
+
+// goss finds no listening port on Windows, so "port" is refused there rather
+// than allowed to pass a check for a closed one.
+func TestBGossPortOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("the refusal is Windows only")
+	}
+	e := New(t, "-allow", "goss")
+	spec := e.Write("port.yaml", "type: action\ntimeout_seconds: 60\npayload:\n  action: goss\n  with:\n    gossfile: |\n      port:\n        tcp:9:\n          listening: false\n")
+	record, _ := e.Job("-spec", spec)
+	res, _ := e.Deliver(record)
+	if res == nil || res.Status != "failed" || !strings.Contains(res.Body.Error, "port") {
+		t.Fatalf("%+v", res)
+	}
+}
+
+// run_sql against the other databases, where a server is given.
+func TestIRunSQLOtherDrivers(t *testing.T) {
+	for driver, env := range map[string]string{"mysql": "IMAS_TEST_MYSQL_DSN", "sqlserver": "IMAS_TEST_MSSQL_DSN"} {
+		t.Run(driver, func(t *testing.T) {
+			dsn := os.Getenv(env)
+			if dsn == "" {
+				t.Skip(env + " is not set")
+			}
+			e := New(t, "-allow", "run_sql")
+			spec := e.Write("sql.yaml", "type: action\ntimeout_seconds: 30\npayload:\n  action: run_sql\n  with:\n    driver: "+driver+"\n    dsn: "+quoteYAML(dsn)+"\n    query: SELECT 41 + 1 AS answer\n")
+			record, _ := e.Job("-spec", spec)
+			res, log := e.Deliver(record)
+			if res == nil || res.Status != "succeeded" {
+				t.Fatalf("%+v %s", res, log)
+			}
+			if out := resultOutput(t, res); out["row_count"] != float64(1) {
+				t.Errorf("output %v", out)
+			}
+			if strings.Contains(log, dsn) {
+				t.Error("the DSN is in the log")
+			}
+		})
 	}
 }
