@@ -1,0 +1,6 @@
+prometheus.exporter.self "agent" { }
+
+prometheus.scrape "agent" {
+  targets    = prometheus.exporter.self.agent.targets
+  forward_to = []
+}
