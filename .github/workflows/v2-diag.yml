@@ -9,7 +9,7 @@ jobs:
   timeout:
     strategy:
       fail-fast: false
-      matrix: {n: [1, 2]}
+      matrix: {n: [1]}
     runs-on: windows-latest
     defaults: {run: {shell: bash, working-directory: v2}}
     steps:
