@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/masterzen/winrm"
+	"github.com/masterzen/winrm/soap"
 
 	"github.com/yogzblr/imas/v2/internal/appdeploy/registry"
 )
@@ -53,10 +54,18 @@ type winrmUpload struct {
 // characters encoded is uploaded and run from a file.
 const maxEncodedLine = 6000
 
-// The poll timeout (WS-Management OperationTimeout) also bounds starting the
-// command, and PowerShell can take several seconds to start on a busy host:
-// PT3S to PT10S failed on a GitHub Windows runner, PT30S worked.
-const winrmPollTimeout = "PT30S"
+// Two WS-Management operation timeouts are used. Starting a command may take
+// several seconds (PT3S to PT10S failed on a GitHub Windows runner), so
+// everything up to and including the start uses winrmStartTimeout. The
+// polls for output use winrmPollTimeout: NTLM and Kerberos run on one HTTP
+// connection, where a poll blocks every request queued behind it, stdin
+// included; with a long poll each stdin chunk and the end-of-input signal
+// waited a whole poll (observed: 30 s each). The library treats the fault that
+// ends an empty poll as "no output yet".
+const (
+	winrmStartTimeout = "PT30S"
+	winrmPollTimeout  = "PT2S"
+)
 
 type winrmAction struct{}
 
@@ -177,7 +186,8 @@ func (a *winrmArgs) client(ca []byte, host string) (*winrm.Client, error) {
 	ep := winrm.NewEndpoint(h, port, a.Protocol == "https", false, ca, nil, nil, timeout)
 	// "timeout" is the connection timeout above; the operation timeout is how
 	// long one poll for output may wait.
-	params := winrm.NewParameters(winrmPollTimeout, "en-US", 153600)
+	params := winrm.NewParameters(winrmStartTimeout, "en-US", 153600)
+	params.TransportDecorator = func() winrm.Transporter { return &pollTuner{inner: winrm.NewClientWithDial(nil)} }
 	switch a.Auth {
 	case "ntlm":
 		if a.Protocol == "http" {
@@ -185,9 +195,9 @@ func (a *winrmArgs) client(ca []byte, host string) (*winrm.Client, error) {
 			if err != nil {
 				return nil, err
 			}
-			params.TransportDecorator = func() winrm.Transporter { return enc }
+			params.TransportDecorator = func() winrm.Transporter { return &pollTuner{inner: enc} }
 		} else {
-			params.TransportDecorator = func() winrm.Transporter { return &winrm.ClientNTLM{} }
+			params.TransportDecorator = func() winrm.Transporter { return &pollTuner{inner: &winrm.ClientNTLM{}} }
 		}
 	case "kerberos":
 		k := winrm.NewClientKerberos(&winrm.Settings{
@@ -195,7 +205,7 @@ func (a *winrmArgs) client(ca []byte, host string) (*winrm.Client, error) {
 			WinRMProto: a.Protocol, KrbRealm: a.Realm, KrbConfig: a.Krb5Conf, KrbSpn: a.SPN, KrbCCache: a.CCache,
 			WinRMMessageEncryption: a.Protocol == "http",
 		})
-		params.TransportDecorator = func() winrm.Transporter { return k }
+		params.TransportDecorator = func() winrm.Transporter { return &pollTuner{inner: k} }
 	}
 	c, err := winrm.NewClientWithParameters(ep, a.User, a.Password, params)
 	if err != nil {
@@ -271,6 +281,7 @@ func clientDo(c *winrm.Client) func(context.Context, string, string) (string, st
 		if stdin != "" {
 			in = strings.NewReader(stdin)
 		}
+		c.Parameters.Timeout = winrmStartTimeout
 		code, err := c.RunWithContextWithInput(ctx, line, &stdout, &stderr, in)
 		return stdout.String(), stderr.String(), code, withFault(err)
 	}
@@ -371,4 +382,20 @@ func withFault(err error) error {
 		return fmt.Errorf("%w: %s", err, tail(strings.Join(strings.Fields(m[1]+m[2]), " "), 300))
 	}
 	return err
+}
+
+// pollTuner switches the client to the short poll timeout once a command has
+// started. The switch happens inside the call that starts the command, before
+// the library starts the goroutines that poll and send input, so nothing reads
+// the parameters at the same time.
+type pollTuner struct{ inner winrm.Transporter }
+
+func (p *pollTuner) Transport(ep *winrm.Endpoint) error { return p.inner.Transport(ep) }
+
+func (p *pollTuner) Post(c *winrm.Client, req *soap.SoapMessage) (string, error) {
+	body, err := p.inner.Post(c, req)
+	if err == nil && strings.Contains(req.String(), "windows/shell/Command<") {
+		c.Parameters.Timeout = winrmPollTimeout
+	}
+	return body, err
 }

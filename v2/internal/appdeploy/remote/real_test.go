@@ -152,6 +152,10 @@ func TestRealWinRM(t *testing.T) {
 	if out, err := run(with("command", "echo %USERNAME%", "use_cmd", true)); err != nil || !strings.EqualFold(out, user) {
 		t.Fatalf("use_cmd: %q %v", out, err)
 	}
+	// A command that is silent for longer than a poll still ends normally.
+	if out, err := run(with("command", "Start-Sleep -Seconds 9; Write-Output done")); err != nil || out != "done" {
+		t.Fatalf("silent command: %q %v", out, err)
+	}
 	// The password is not accepted when wrong, and not echoed.
 	if _, err := run(with("password", "not-the-password-77", "command", "whoami")); err == nil || strings.Contains(err.Error(), "not-the-password-77") {
 		t.Fatalf("wrong password: %v", err)
