@@ -22,3 +22,8 @@ MySQL against real servers.
 - The licence check (`scripts/licenses.sh check`) could not run in this session
   (hosts blocked); no dependency was added, all were in `go.mod` from stream 0.
 - Linux end-to-end with a real SQL Server or MySQL.
+
+## Change outside stream B's scope (approved by the user)
+
+- `internal/agent/agent_test.go`: removed the `http`, `run_sql` and `goss` cases
+  from `TestUnbuiltFails`; they are built now. `appdeploy` and `cancel` stay.

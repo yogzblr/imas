@@ -191,9 +191,6 @@ func TestLaneRules(t *testing.T) {
 func TestUnbuiltFails(t *testing.T) {
 	sha := strings.Repeat("a", 64)
 	for name, tc := range map[string]struct{ typ, payload string }{
-		"http":      {"action", `{"action":"http","with":{"url":"https://example.invalid"}}`},
-		"run_sql":   {"action", `{"action":"run_sql","with":{"dsn":"d","query":"q"}}`},
-		"goss":      {"action", `{"action":"goss","with":{"gossfile":"x"}}`},
 		"appdeploy": {"appdeploy", `{"mode":"run","bundle":{"inline":"eA=="},"sha256":"` + sha + `"}`},
 		"cancel":    {"cancel", `{}`},
 	} {
