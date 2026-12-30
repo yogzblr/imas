@@ -196,6 +196,12 @@ func applyCollector(ctx context.Context, name string, c settings.Collector, file
 		}
 	}
 
+	// A .last-good left by an earlier switch goes first: recovery takes one that
+	// it finds beside an "applying" collector to be from this switch.
+	if err := os.RemoveAll(prev); err != nil {
+		os.RemoveAll(stage)
+		return fail(reasonText("switch", "", err))
+	}
 	if err := begin(); err != nil { // records "applying" before the switch
 		os.RemoveAll(stage)
 		return fail(reasonText("state", "", err))
@@ -203,10 +209,6 @@ func applyCollector(ctx context.Context, name string, c settings.Collector, file
 	hadLive := false
 	if _, err := os.Stat(c.ConfigDir); err == nil {
 		hadLive = true
-		if err := os.RemoveAll(prev); err != nil {
-			os.RemoveAll(stage)
-			return fail(reasonText("switch", "", err))
-		}
 		if err := os.Rename(c.ConfigDir, prev); err != nil {
 			os.RemoveAll(stage)
 			return fail(reasonText("switch", "", err))

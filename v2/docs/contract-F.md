@@ -82,7 +82,8 @@ forced one. Each is the narrower option. Stream I merges these into
   in, reloaded, health polled once a second. On any failure the last good
   directory is moved back and the collector reloaded again. The `.new` and
   `.last-good` names sit beside `config_dir`, so its parent must be writable.
-  `.last-good` is kept after success.
+  `.last-good` is kept after success, until the next switch, which removes it
+  before it records `applying`.
 - Files are compared with the live directory (content hashes, not state): a
   collector is reloaded only when its files differ.
 - An empty set for a collector with files: the directory is replaced by an
