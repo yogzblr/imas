@@ -1,0 +1,12 @@
+# Replace DSN with your PostgreSQL connection string (README.md does it with
+# one command). Parameters are bound, never pasted into the statement.
+type: action
+timeout_seconds: 30
+payload:
+  action: run_sql
+  with:
+    driver: postgres
+    dsn: "DSN"
+    query: "SELECT $1::int + 1 AS n"
+    params: [41]
+    max_rows: 10

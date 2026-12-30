@@ -1,0 +1,12 @@
+# A goss file can run commands, so the agent must allow "goss" by name.
+type: action
+timeout_seconds: 120
+payload:
+  action: goss
+  with:
+    gossfile: |
+      file:
+        {{ .Vars.path }}:
+          exists: true
+    vars:
+      path: /etc/hosts

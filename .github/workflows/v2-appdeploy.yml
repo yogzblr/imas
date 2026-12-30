@@ -1,0 +1,56 @@
+name: v2 appdeploy (stream C)
+
+# Stream C's packages, tested directly on Linux and Windows. The full agent
+# workflow (v2-agent.yml) also runs them; this one fails on its own, so a
+# problem in another stream does not hide a problem here. End-to-end Windows
+# job tests belong to stream I.
+on:
+  push:
+    paths: ["v2/internal/appdeploy/**", "v2/examples/C/**", ".github/workflows/v2-appdeploy.yml"]
+  pull_request:
+    paths: ["v2/internal/appdeploy/**", "v2/examples/C/**", ".github/workflows/v2-appdeploy.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+    working-directory: v2
+
+jobs:
+  test:
+    name: appdeploy (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: v2/go.sum
+      - name: gofmt
+        run: |
+          out=$(gofmt -l internal/appdeploy)
+          if [ -n "$out" ]; then echo "not formatted:"; echo "$out"; exit 1; fi
+      - name: go vet
+        run: go vet ./internal/appdeploy/...
+      # No CGO anywhere; the race detector needs it, so it runs on Linux only
+      # in a separate pass.
+      - name: go test
+        env:
+          CGO_ENABLED: "0"
+        run: go test -count=1 -v ./internal/appdeploy/...
+      - name: go test (race)
+        if: runner.os == 'Linux'
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race -count=1 ./internal/appdeploy/...
+      - name: build for the target
+        env:
+          CGO_ENABLED: "0"
+        run: go build ./internal/appdeploy/... ./cmd/agent

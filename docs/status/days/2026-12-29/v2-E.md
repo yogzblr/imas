@@ -1,0 +1,1 @@
+change: v2 stream E: Kubernetes and helm app deploy actions (kube-apply, kube-exec, kube-logs, kube-scale, kube-rollout, kube-namespace, kube-resource, kube-node, kube-port-forward, kube-pod-restart, helm) with plan diffs; tested on Linux and Windows at package level, kind run in CI; ready for security review.

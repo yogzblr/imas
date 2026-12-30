@@ -1,0 +1,11 @@
+# examples/C/webapp with a Windows destination.
+type: appdeploy
+timeout_seconds: 300
+bundle_dir: ../C/webapp
+payload:
+  mode: run
+  workflow: install
+  params:
+    dest: C:/Windows/Temp/imas-webapp-demo
+    port: 9090
+    hosts: [alpha, beta, gamma]

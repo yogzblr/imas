@@ -1,0 +1,19 @@
+# A sample goss file, inside a job. It can run commands, so the agent must
+# allow "goss" by name. For Windows use ../B/goss-windows.yaml.
+type: action
+timeout_seconds: 60
+payload:
+  action: goss
+  with:
+    gossfile: |
+      file:
+        {{ .Vars.hosts }}:
+          exists: true
+          filetype: file
+      command:
+        kernel:
+          exec: uname -s
+          exit-status: 0
+          stdout: [Linux]
+    vars:
+      hosts: /etc/hosts

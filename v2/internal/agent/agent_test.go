@@ -13,6 +13,10 @@ import (
 	"time"
 
 	"github.com/yogzblr/imas/v2/internal/actions"
+	_ "github.com/yogzblr/imas/v2/internal/actions/gossx"
+	_ "github.com/yogzblr/imas/v2/internal/actions/httpx"
+	_ "github.com/yogzblr/imas/v2/internal/actions/sqlx"
+	_ "github.com/yogzblr/imas/v2/internal/appdeploy"
 	"github.com/yogzblr/imas/v2/internal/envelope"
 )
 
@@ -25,6 +29,7 @@ type fixture struct {
 	agentPub  ed25519.PublicKey
 	ran       int
 	executorF Executor
+	runner    *Runner
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -42,7 +47,7 @@ func newFixture(t *testing.T) *fixture {
 			AllowedActions: []string{"shell"}, StateDir: t.TempDir(),
 		},
 		job: envelope.Job{
-			JobID: "j-abcdefgh12345678", Attempt: 1, Lane: "executor", Type: "appdeploy", EnvelopeVersion: 1,
+			JobID: "j-abcdefgh12345678", Attempt: 1, Lane: "executor", Type: "action", EnvelopeVersion: 1,
 			Tenant: "acme", AgentID: "a-1", ResultKey: envelope.PublicKey{KeyID: "r", Public: res.PublicKey().Bytes()},
 			Limits: envelope.Limits{TimeoutSeconds: 5}, NotBefore: now.Add(-time.Minute),
 			Expires: now.Add(time.Hour), KeyID: "k", Version: 1,
@@ -54,6 +59,7 @@ func newFixture(t *testing.T) *fixture {
 		f.ran++
 		return actions.Run(ctx, r), nil
 	}
+	f.runner = NewRunner(f.c, f.executorF, nil)
 	return f
 }
 
@@ -67,7 +73,8 @@ func (f *fixture) record(t *testing.T, payload string) []byte {
 }
 
 func (f *fixture) run(rec []byte) ([]byte, error) {
-	return Run(context.Background(), f.c, rec, f.executorF, time.Now)
+	f.runner.Config, f.runner.Exec = f.c, f.executorF
+	return f.runner.Handle(context.Background(), rec, "")
 }
 
 const echo = `{"action":"shell","with":{"command":"echo hello; echo oops >&2; exit 3"}}`
@@ -133,7 +140,7 @@ func TestRefused(t *testing.T) {
 }
 
 func TestFailsClosed(t *testing.T) {
-	user := "nobody"
+	user := "no-such-user-imas"
 	for name, set := range map[string]func(*fixture){
 		"run_as":      func(f *fixture) { f.job.Policy.RunAs = &user },
 		"not allowed": func(f *fixture) { f.c.AllowedActions = nil },
@@ -161,5 +168,24 @@ func TestBinaryOutputStillFits(t *testing.T) {
 	r, resp := f.open(t, out)
 	if r.Status != "succeeded" || !r.Truncated || resp.Stdout == "" || len(out) > envelope.MaxRecord {
 		t.Fatalf("status=%s truncated=%v size=%d", r.Status, r.Truncated, len(out))
+	}
+}
+
+func TestLaneRules(t *testing.T) {
+	target := &envelope.Target{JobID: "j-abcdefgh00000000", Attempt: 1}
+	for name, set := range map[string]func(*envelope.Job){
+		"cancel on the executor lane": func(j *envelope.Job) { j.Type, j.Target = "cancel", target },
+		"action on the control lane":  func(j *envelope.Job) { j.Lane = "control" },
+		"cancel without target":       func(j *envelope.Job) { j.Lane, j.Type = "control", "cancel" },
+		"action with target":          func(j *envelope.Job) { j.Target = target },
+		"unknown type":                func(j *envelope.Job) { j.Type = "place-key" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			set(&f.job)
+			if _, err := f.run(f.record(t, echo)); err == nil || f.ran != 0 {
+				t.Fatalf("err=%v ran=%d", err, f.ran)
+			}
+		})
 	}
 }

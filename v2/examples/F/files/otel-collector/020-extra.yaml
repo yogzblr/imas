@@ -1,0 +1,7 @@
+exporters:
+  debug:
+    verbosity: basic
+service:
+  pipelines:
+    traces:
+      exporters: [nop, debug]

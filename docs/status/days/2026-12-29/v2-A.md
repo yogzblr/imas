@@ -1,0 +1,1 @@
+change: v2 stream A: runtime (Windows job objects and shell, job directory, run_as on Linux, `agent serve` with cancel, systemd and Windows service) and a minimal environment for the child; Windows unrun; ready for security review.

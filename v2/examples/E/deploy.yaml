@@ -1,0 +1,35 @@
+name: Deploy
+jobs:
+  - name: namespace
+    steps:
+      - name: create
+        uses: kube-namespace
+        with:
+          kubeconfig: "{{ params.kubeconfig }}"
+          name: "{{ params.namespace }}"
+          action: create
+  - name: app
+    needs: [namespace]
+    steps:
+      - name: apply
+        uses: kube-apply
+        with:
+          kubeconfig: "{{ params.kubeconfig }}"
+          namespace: "{{ params.namespace }}"
+          manifests: [app.yaml]
+      - name: rollout
+        uses: kube-rollout
+        with:
+          kubeconfig: "{{ params.kubeconfig }}"
+          namespace: "{{ params.namespace }}"
+          name: web
+          action: status
+          timeout: 4m
+      - name: check
+        uses: kube-port-forward
+        with:
+          kubeconfig: "{{ params.kubeconfig }}"
+          namespace: "{{ params.namespace }}"
+          label_selector: app=web
+          remote_port: 80
+          http_check: /

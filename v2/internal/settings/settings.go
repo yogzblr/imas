@@ -1,0 +1,83 @@
+// Package settings holds the configuration sections that more than one build
+// stream reads. It imports nothing else from this module.
+package settings
+
+// DefaultServiceName is the name the agent is installed under.
+const DefaultServiceName = "imas-agent"
+
+// Sync configures the agent sync API (collector configuration).
+type Sync struct {
+	// URL is the https base URL; the client posts to <url>/v1/agent/sync.
+	URL string `json:"url"`
+	// CAFile is the only trust anchor for the server.
+	CAFile   string `json:"ca_file"`
+	CertFile string `json:"cert_file"`
+	KeyFile  string `json:"key_file"`
+	// ConfigKeys are the Ed25519 public keys that configuration files and
+	// manifests may be signed with.
+	ConfigKeys map[string][]byte `json:"config_keys"`
+	// PollSeconds is the base poll interval; 0 means 60.
+	PollSeconds int `json:"poll_seconds,omitempty"`
+}
+
+// Command is a program and its arguments, run without a shell. In an argument,
+// "{dir}" is replaced by the directory holding the set being checked, and an
+// argument containing "{file}" is repeated once per file, in name order.
+type Command []string
+
+// Step is either a command or an HTTP request. Exactly one of the two is set.
+type Step struct {
+	Command Command `json:"command,omitempty"`
+	URL     string  `json:"url,omitempty"`
+	// Method is used with URL; empty means GET for a health check and POST
+	// for a reload.
+	Method string `json:"method,omitempty"`
+}
+
+// Collector says how to drive one installed collector.
+type Collector struct {
+	ConfigDir string `json:"config_dir"`
+	Validate  Step   `json:"validate"`
+	// Reload is used when set, otherwise Restart.
+	Reload         *Step `json:"reload,omitempty"`
+	Restart        *Step `json:"restart,omitempty"`
+	Health         Step  `json:"health"`
+	TimeoutSeconds int   `json:"timeout_seconds,omitempty"`
+}
+
+// ConfigSync is what configsync.Run needs.
+type ConfigSync struct {
+	Tenant       string
+	Group        string
+	AgentID      string
+	AgentVersion string
+	StateDir     string
+	LockFile     string
+	Sync         Sync
+	// Collectors is keyed by "fluent-bit", "otel-collector" or "alloy".
+	Collectors map[string]Collector
+}
+
+// Updater is updater.json: the updater's own configuration. jobctl init writes
+// it in the test setup.
+type Updater struct {
+	Tenant  string `json:"tenant"`
+	Group   string `json:"group"`
+	AgentID string `json:"agent_id"`
+	Ring    string `json:"ring"`
+	// ReleaseKeys are Ed25519 public keys, separate from the job keys.
+	ReleaseKeys map[string][]byte `json:"release_keys"`
+	// EncKeys are the updater's X25519 private keys.
+	EncKeys map[string][]byte `json:"enc_keys"`
+	// Repository is a folder or an https base URL holding the binaries.
+	Repository string `json:"repository"`
+	// CAFile, if set, is the only trust anchor for an https repository.
+	CAFile      string `json:"ca_file,omitempty"`
+	AgentPath   string `json:"agent_path"`
+	AgentConfig string `json:"agent_config"`
+	StateDir    string `json:"state_dir"`
+	// LockFile and HealthFile must be the ones in agent.json.
+	LockFile    string `json:"lock_file"`
+	HealthFile  string `json:"health_file"`
+	ServiceName string `json:"service_name"`
+}

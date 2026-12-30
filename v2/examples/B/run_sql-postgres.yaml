@@ -1,0 +1,10 @@
+# Parameters are bound ($1, $2 on PostgreSQL; ? on MySQL; @p1, @p2 on SQL Server).
+type: action
+timeout_seconds: 30
+payload:
+  action: run_sql
+  with:
+    dsn: "postgres://app:CHANGE-ME@127.0.0.1:5432/app?sslmode=require"
+    query: "SELECT id, name FROM widgets WHERE id > $1 ORDER BY id"
+    params: [10]
+    max_rows: 100

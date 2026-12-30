@@ -1,0 +1,11 @@
+# Pack ./webapp and run its install workflow. Edit dest first.
+type: appdeploy
+timeout_seconds: 300
+bundle_dir: webapp
+payload:
+  mode: run
+  workflow: install
+  params:
+    dest: /tmp/webapp-demo
+    port: 9090
+    hosts: [alpha, beta, gamma]

@@ -1,0 +1,47 @@
+name: v2 stream A (service and run_as)
+
+# Checks that need root or an Administrator: install, start, stop and uninstall
+# the real service (check 10), run_as with a real user switch (step 4), and the
+# updater against that service (check 9, stream I).
+# Everything else of stream A runs in v2-agent.yml.
+
+on:
+  push:
+    branches: [main, v2-agent, "v2/A"]
+    paths: ["v2/**", ".github/workflows/v2-A.yml"]
+  pull_request:
+    branches: [main, v2-agent]
+    paths: ["v2/**", ".github/workflows/v2-A.yml"]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+    working-directory: v2
+
+jobs:
+  privileged:
+    name: Service and run_as (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: v2/go.sum
+      # sudo keeps the toolchain's PATH and cache, so the build is the same one.
+      - name: Linux, as root with systemd
+        if: runner.os == 'Linux'
+        run: |
+          sudo env "PATH=$PATH" "HOME=$HOME" IMAS_TEST_SERVICE=1 CGO_ENABLED=0 \
+            go test -count=1 -v -run 'TestACheck10Service|TestARunAsLinux|TestICheck9' ./e2e
+      # The Windows runner's account is an Administrator.
+      - name: Windows, as Administrator
+        if: runner.os == 'Windows'
+        run: IMAS_TEST_SERVICE=1 CGO_ENABLED=0 go test -count=1 -v -run 'TestACheck10Service|TestICheck9' ./e2e

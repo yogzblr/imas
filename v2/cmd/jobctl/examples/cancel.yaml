@@ -1,0 +1,6 @@
+# Cancel a running job: give its id here or with -target.
+type: cancel
+target:
+  job_id: j-replace-with-the-job-id
+  attempt: 1
+payload: {}

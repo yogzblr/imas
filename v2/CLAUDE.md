@@ -4,7 +4,8 @@ These rules add to the repository's CLAUDE.md and are stricter where they differ
 
 - Dependencies: Apache-2.0, MIT, BSD (2 and 3 clause), ISC and MPL-2.0. MPL-2.0
   only unmodified, or with changes shared. Check transitive dependencies too.
-  Ask before adding any other licence. So far: standard library only.
+  Ask before adding any other licence. `LICENSES.md` lists what is linked;
+  `scripts/licenses.sh check` enforces it.
 - No CGO.
 - Do not import `github.com/yogzblr/imas/internal/...`. The old code will be
   removed; copy and trim what is needed.

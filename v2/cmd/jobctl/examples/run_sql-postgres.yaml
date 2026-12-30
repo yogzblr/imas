@@ -1,0 +1,10 @@
+type: action
+timeout_seconds: 30
+payload:
+  action: run_sql
+  with:
+    driver: postgres
+    dsn: "postgres://app@127.0.0.1:5432/app?sslmode=require"
+    query: "SELECT $1::int AS n"
+    params: [1]
+    max_rows: 100

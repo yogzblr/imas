@@ -1,0 +1,8 @@
+type: action
+timeout_seconds: 30
+payload:
+  action: http
+  with:
+    method: GET
+    url: https://example.com/health
+    expect_status: [200]

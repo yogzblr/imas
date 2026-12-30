@@ -1,0 +1,117 @@
+name: v2 stream F (collector configuration)
+
+# Stream F's packages on their own: internal/configsync and the jobctl config
+# commands, on Linux and on Windows, and check 7 of v2/BUILD.md against real
+# Fluent Bit, Alloy and OpenTelemetry Collector binaries (Linux).
+# End-to-end tests on Windows (agent binary, real jobs) are stream I's.
+
+on:
+  push:
+    branches: [v2-agent, "v2/F", "claude/stream-f-**"]
+    paths: ["v2/internal/configsync/**", "v2/cmd/jobctl/**", "v2/internal/settings/**", "v2/examples/F/**", "v2/examples/I/**", ".github/workflows/v2-F.yml"]
+  pull_request:
+    branches: [main, v2-agent]
+    paths: ["v2/internal/configsync/**", "v2/cmd/jobctl/**", "v2/internal/settings/**", "v2/examples/F/**", "v2/examples/I/**", ".github/workflows/v2-F.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+    working-directory: v2
+
+jobs:
+  packages:
+    name: Packages (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: v2/go.sum
+      - name: gofmt
+        run: |
+          out=$(gofmt -l internal/configsync cmd/jobctl)
+          if [ -n "$out" ]; then echo "not formatted:"; echo "$out"; exit 1; fi
+      - name: go vet
+        run: go vet ./internal/configsync/... ./cmd/jobctl/...
+      # The fake-collector tests drive helper processes (the test binary
+      # itself), so they run the same on both systems. The real-collector test
+      # needs IMAS_TEST_* and is skipped here; the next job runs it.
+      - name: go test (race)
+        if: runner.os == 'Linux'
+        run: CGO_ENABLED=1 go test -race -count=1 -v ./internal/configsync/... ./cmd/jobctl/...
+      - name: go test
+        if: runner.os == 'Windows'
+        run: CGO_ENABLED=0 go test -count=1 -v ./internal/configsync/... ./cmd/jobctl/...
+
+  collectors:
+    name: Real collectors (ubuntu-latest)
+    runs-on: ubuntu-latest
+    env:
+      ALLOY_VERSION: v1.23.0
+      ALLOY_SHA256: 4f29754be839b01d336fc5cc1432a78f8e8c1dc6b827cc92d9f5adfcea5a7863
+      OTELCOL_VERSION: 0.167.0
+      OTELCOL_SHA256: e8a6ff7207221f7db70772c3eb9fdacee8d90153c8809fb34cfc2bf3037b02b2
+      # linux/amd64 manifest of fluent/fluent-bit, Fluent Bit v5.2.2. A digest
+      # is content-addressed: docker refuses an image that does not hash to it.
+      FLUENTBIT_VERSION: v5.2.2
+      FLUENTBIT_DIGEST: sha256:a89aaa408d1b7927778787ab1f503bc6fc21be218baf15cbe37ea364eacd13bf
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: v2/go.sum
+      - name: Fetch the collectors
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/collectors"
+          mkdir -p "$tools/alloy" "$tools/otel" "$tools/fb"
+          cd "$tools"
+
+          curl -fsSL -o alloy.zip "https://github.com/grafana/alloy/releases/download/${ALLOY_VERSION}/alloy-linux-amd64.zip"
+          echo "$ALLOY_SHA256  alloy.zip" | sha256sum -c -
+          unzip -q alloy.zip -d alloy
+          chmod +x alloy/alloy-linux-amd64
+
+          curl -fsSL -o otel.tgz "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v${OTELCOL_VERSION}/otelcol_${OTELCOL_VERSION}_linux_amd64.tar.gz"
+          echo "$OTELCOL_SHA256  otel.tgz" | sha256sum -c -
+          tar -xzf otel.tgz -C otel otelcol
+
+          # The image carries the binary and the libraries it needs. Run it
+          # through the image's own dynamic loader, so no root is needed and
+          # the process id is the collector's (the tests send it SIGHUP).
+          docker pull "fluent/fluent-bit@${FLUENTBIT_DIGEST}"
+          id=$(docker create "fluent/fluent-bit@${FLUENTBIT_DIGEST}")
+          docker export "$id" | tar -x -C fb --exclude='dev/*' 2>/dev/null || true
+          docker rm "$id"
+          cat >fluent-bit.sh <<SH
+          #!/bin/sh
+          exec $tools/fb/lib64/ld-linux-x86-64.so.2 --library-path $tools/fb/usr/lib/x86_64-linux-gnu:$tools/fb/lib/x86_64-linux-gnu $tools/fb/fluent-bit/bin/fluent-bit "\$@"
+          SH
+          chmod +x fluent-bit.sh
+          ./fluent-bit.sh --version | head -1 | tee /dev/stderr | grep -q "Fluent Bit ${FLUENTBIT_VERSION}"
+          ./alloy/alloy-linux-amd64 --version | head -1
+          ./otel/otelcol --version
+
+          {
+            echo "IMAS_TEST_FLUENTBIT=$tools/fluent-bit.sh"
+            echo "IMAS_TEST_ALLOY=$tools/alloy/alloy-linux-amd64"
+            echo "IMAS_TEST_OTELCOL=$tools/otel/otelcol"
+            echo "IMAS_REQUIRE_COLLECTORS=1"
+          } >>"$GITHUB_ENV"
+      - name: Check 7 against the real collectors
+        run: CGO_ENABLED=1 go test -race -count=1 -v -run TestRealCollectors ./internal/configsync/
+      - name: The same three through agent serve (examples/I/collectors-demo.sh)
+        run: |
+          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/bin/" ./cmd/agent ./cmd/jobctl
+          PATH="$RUNNER_TEMP/bin:$PATH" IMAS_FLUENTBIT="$IMAS_TEST_FLUENTBIT" IMAS_ALLOY="$IMAS_TEST_ALLOY" \
+            IMAS_OTELCOL="$IMAS_TEST_OTELCOL" examples/I/collectors-demo.sh "$RUNNER_TEMP/demo-collectors"

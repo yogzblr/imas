@@ -1,0 +1,625 @@
+# Payload contracts
+
+The contracts of this build, merged from the stream notes (`docs/contract-*.md`).
+`BUILD.md` states the wire formats; this file says where the build **differs from
+it, extends it, or had to choose** because it says nothing. The JSON Schemas in
+`schemas/` are what the agent enforces before anything runs.
+
+## Records
+
+| Record | Direction | Protection | Defined in |
+|---|---|---|---|
+| `job.v1` | backend to agent | Ed25519 over canonical JSON (RFC 8785); payload sealed with HPKE | `BUILD.md` Contracts; `internal/envelope` |
+| `job-result.v1` | agent to backend | sealed to `result_key`, signed by the agent | same |
+| sync request and response | agent and backend | mTLS; files and manifests signed | `BUILD.md`; `internal/configsync/wire.go` |
+| `update.v1` | backend to updater | sealed to the updater; manifest signed by a release key | below; `internal/updater` |
+
+Payload schemas: `schemas/action-{shell,http,run_sql,goss}.json`,
+`schemas/appdeploy.json`, `schemas/cancel.json`.
+
+## The main differences from `BUILD.md`
+
+Additions:
+
+- `shell` has a `shell` field (`powershell` or `cmd`, Windows only).
+- `http` has `ca_pem`, `body_contains` and `extract`; `run_sql` has `max_rows`
+  and `max_bytes`.
+- A structured result of an action is in the sealed body's `output`.
+- `template` renders files with the workflow context; `config-patch` has
+  `json_value`; `kube-rollout` has `kind`; `helm` has `repo_url`.
+- The sync request has `reason`.
+- `agent.json` has `group`; collector commands are argument lists, with
+  `{dir}`, `{file}` and `{main}` placeholders.
+
+Narrower than it says:
+
+- Every `appdeploy` step's `uses` must be in the agent's allowlist, not only
+  `appdeploy`.
+- `helm` does not take `repo/name`; a remote chart needs an exact version or a
+  digest.
+- A kubeconfig with an `exec` or `auth-provider` user, or
+  `insecure-skip-tls-verify`, is refused.
+- Some `goss` resource types are refused on Windows.
+- A bundle may hold no link at all.
+- Only the component `agent` can be updated.
+
+Different:
+
+- `winrm` uploads a script when the **encoded command line** passes 6,000
+  characters (a script of about 2,200), not at 6,000 bytes of script.
+- `manifests` in a sync response carries one or two manifests (the tenant's and
+  `*`), each signed alone; "the merged manifest list" is their merge.
+- `agent_stats` carries `uptime_s`; `restarts` is always 0 and the rest is left
+  out.
+- Before its first sync the agent reports `state` `applied` with `hash` `""`.
+  A backend must compare `hash`, not only `state`.
+- `run_as` works on Linux only; on Windows the job fails.
+- A child's environment is fixed and minimal (`docs/A.md`). On Windows it
+  keeps PowerShell's module analysis cache (`PSModuleAnalysisCachePath`),
+  which `BUILD.md` does not mention; without it each PowerShell job stalled
+  for 20 to 30 seconds on a GitHub runner.
+
+The rest of this file is the detail, stream by stream.
+
+## Jobs, payloads, allowlist, configuration, jobctl
+
+Choices made where `BUILD.md` says nothing. Each is the narrower one.
+
+### Allowlist
+
+- `allowed_actions` in `agent.json` is one list. A job of type `action` needs its
+  action in it. An `appdeploy` job needs `appdeploy` in it, and **each step's
+  `uses` must be in it too**. A workflow therefore cannot use `shell` on an
+  agent that does not allow `shell`.
+- `cancel` is not subject to the allowlist.
+
+### Payloads
+
+- The schemas in `v2/schemas/` are what the agent enforces, before anything
+  runs. Unknown fields, repeated keys, keys differing only in case and trailing
+  data are refused. Errors name fields and rules, never values.
+- `shell`: `command`, `dir`, `env`, and `shell` (`powershell` or `cmd`, Windows
+  only).
+- `http`: `method`, `url`, `headers`, `body`, `timeout_seconds`, `ca_pem`
+  (replaces the system roots), `expect_status`, `body_contains`, `extract`
+  (name to gjson path).
+- `run_sql`: `driver`, `dsn`, `query`, `params` (scalars only), `max_rows` (at
+  most 100000), `max_bytes` (at most 1 MiB).
+- `goss`: `gossfile` (YAML text), `vars` (object).
+- `appdeploy`: `mode` is required. `sha256` is required for `inline` and `url`
+  and refused for `git` and `oci`. `url` and `git` must be `https://`.
+- Structured results of `http`, `run_sql` and `goss` are in the sealed body's
+  `output` field. If the body is too large, stdout and stderr are cut first and
+  `output` is then dropped whole, with `truncated` set.
+
+### Lanes
+
+A target is required for `cancel` and refused on executor jobs. A job that breaks
+a lane rule is refused: no result is written.
+
+### Configuration
+
+- `agent.json` refuses unknown fields. Relative paths are resolved against its
+  directory.
+- `group` is a field of `agent.json`: the sync signatures cover the agent's own
+  group.
+- Collector commands are argument lists, never shell strings. `{dir}` is the
+  directory of the set being checked; an argument containing `{file}` is
+  repeated per file.
+
+### jobctl
+
+- A spec is YAML: `type`, `timeout_seconds`, `run_as`, `target`, `payload`,
+  `bundle_dir`. Unknown fields are refused.
+- `-secret` takes only `name=@file`. One trailing newline is removed. age files
+  need `-identity`; SOPS files use SOPS's own key settings. A file that looks
+  encrypted and cannot be decrypted is an error.
+
+## Runtime: child environment, serve, cancel, run_as, service
+
+Choices made where `BUILD.md` says nothing. Each is the narrower one.
+
+- **Child environment.** Minimal and fixed, see `A.md`. `agent.ChildEnv` is the
+  one place that builds it. A job's `shell` `env` is added to it, and the
+  child's environment is never read from the agent's. Windows copies only
+  machine-wide variables (`SystemRoot`, `ProgramFiles`, ...) from the agent.
+- **Inbox files.** `*.json` is a complete record; others are ignored. The
+  record is routed by its unverified `lane` and then verified; a record whose
+  signed lane differs is refused.
+- **Refused files are deleted.** A record that fails verification, or was
+  already taken, is removed from the inbox with a log line and no result.
+- **Result lost.** If the result cannot be written, the inbox file stays; the
+  `seen` record refuses a second run.
+- **Cancel.** The cancel waits (up to 30 s) until the target has ended and its
+  directory is gone, then reports `succeeded`. A cancel is refused as not
+  running if job id or attempt differ. A cancel has no allowlist entry and takes
+  no lock.
+- **Agent shutdown** cancels the running job; its result has status `cancelled`
+  and the error "agent is stopping".
+- **`run_as`** is a user name resolved with the system's account database. A
+  user equal to the agent's own account needs no switch. `run_as` never falls
+  back to the agent's own rights.
+- **Stopping the child** is by closing its stdin (so output so far comes back),
+  then a kill of the whole tree after 10 s.
+- **Windows `shell`** uses a script epilogue to return the exit code of a
+  native command. A native command that failed earlier, followed by a cmdlet
+  that succeeded, reports the earlier code.
+- **Service name** matches `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`; the executable
+  path is absolute.
+- **`job_dir`** is created 0711, job directories 0700.
+
+## http, run_sql, goss
+
+Choices made where `BUILD.md` and `docs/contract-0.md` say nothing. The schemas
+in `v2/schemas/` are unchanged.
+
+### http
+
+- Default timeout 30 s when `timeout_seconds` is absent; default expected status
+  is any 2xx when `expect_status` is absent.
+- Output `{"status","body","truncated","extracted","duration_ms"}`. On a failed
+  expectation the job fails and the same output is still returned.
+- `extract` values are the gjson value as a string (`"true"`, `"1"`, raw JSON
+  for objects). A missing path fails the job.
+- A `Host` header sets the request's host.
+- Redirects: see `docs/B.md`.
+
+### run_sql
+
+- Output as in `contract-0.md`: `rows`, `row_count` for a query, `rows_affected`
+  otherwise, with `truncated` and `duration_ms`. `rows_affected` is omitted if
+  the driver cannot say.
+- Query or exec is decided by the statement's first keyword (list in `B.md`).
+- `max_bytes` bounds the JSON encoding of the rows, not the whole output.
+
+### goss
+
+- Output `{"passed","report","truncated"}`; `report` is goss's `json` output
+  format with `sort`.
+- Resource types `port`, `package`, `service`, `mount`, `kernel-param` are
+  refused on Windows (a failed job, nothing run).
+- The gossfile is written to a temporary directory for the duration of the
+  call; variables never are.
+
+## appdeploy engine and local actions
+
+Choices made where `BUILD.md` is silent, and every place this build differs from
+or extends it. Each is the narrower choice.
+
+### Bundles
+
+- `inline`, `url`, `git` and `oci` are all implemented. `url` and `git` take
+  `https://` only; `url` follows redirects only to `https://`, and a request
+  carries no credentials. A wrong or missing `sha256` stops the job before
+  anything is unpacked.
+- A bundle may not hold a link of any kind. `file unarchive` may extract
+  symbolic links whose target stays inside the destination (release archives
+  have them); hard links, devices and links that leave are refused in both.
+- `git`: the commit must be a full hash. The commit is fetched alone when the
+  server allows it, otherwise the branches are fetched. The `.git` directory is
+  removed and the tree must hold only files and directories.
+- `oci`: anonymous access only; the manifest must be addressed by `sha256`, hold
+  exactly one layer, and the layer must be `application/vnd.oci.image.layer.v1.tar+gzip`.
+  There is no way to give registry credentials. Not run against a real registry
+  (the test registry is a local fake).
+- Limits: inline 5,000,000 bytes, url 128 MiB, layer 128 MiB, 100,000 entries
+  and 1 GiB unpacked.
+
+### Parameters and secrets
+
+- A secret must be declared in the manifest as a `string` parameter and may not
+  also be given in `params`. An undeclared parameter is refused.
+- Values given by the payload: `int`, `bool`, `string` and `list`. A string for
+  an `int` or `bool` parameter is converted; a `list` given as a string is split
+  on commas.
+- Every error, log line, report field and plan text is passed through the job's
+  masker. Secrets reach the child only through the payload; no secret is written
+  to disk by the engine. A secret that a step writes into a file (a `template`
+  with the secret in it, a `shell` command) is the job's own act.
+
+### Templates (two passes)
+
+The workflow file is rendered once before it is parsed; each step's `with` is
+rendered again just before the step runs, with the outputs so far.
+
+- A tag is **kept for the second pass**, not rendered in the first, when it uses
+  `steps`, any secret, or a value that is not plain text (a value with a quote,
+  a colon and a space, `#`, a newline, a brace, a backslash and so on, which is
+  also every Windows path). This is what stops a parameter from adding YAML
+  structure or a template to the workflow. The result is that such values work
+  **inside a step's `with`** and nowhere else: a kept tag in a job name, `needs`,
+  step name, `uses`, `output`, `retry_delay` or `timeout` is an error, and so is
+  a block tag (`{% if %}`, `{% for %}`) that uses one. Plain-text parameters are
+  unrestricted.
+- A value that comes out of the first pass is rendered again in the second.
+  To write the literal text `{{ x }}` into a `with`, set
+  `template_delimiters: alternative` in the manifest, which makes `{< >}`,
+  `{<% %>}` and `{<# #>}` the delimiters and leaves `{{ }}` as text.
+- Undefined values are errors. `include`, `extends`, `import` and `from` do not
+  exist, so a template can read no file; `file_content` reads inside the bundle
+  only.
+- `{{ }}` always produces text. Actions in this package convert a string to a
+  number or boolean field and a number to a string field; `config-patch` takes
+  typed values from `json_value` (below).
+- `steps.<key>` is the step's stdout, parsed when it is a JSON object or array
+  (`steps.<key>.<field>`); other output stays text. It is never rendered.
+- gonja: a conditional expression nested in another must be in parentheses.
+  `'a' if x else 'b' if y else 'c'` is a parse error (never a wrong answer);
+  write `'a' if x else ('b' if y else 'c')`. Tested in `tmpl/tmpl_test.go`.
+- `indent(n)` indents every non-empty line (the Helm behaviour, not Jinja's
+  skip-the-first-line); `nindent(n)` starts with a newline. `trim` removes all
+  surrounding white space.
+
+### Actions
+
+- `shell`: `sh -c` on Unix; `powershell.exe -NoProfile -NonInteractive -Command`
+  on Windows. The environment is the minimal one the engine builds plus the
+  step's `env`. The process leads its own group (Unix) or is ended with
+  `taskkill /T` (Windows) when the step ends; the job's Job Object (the runtime's) is
+  the backstop. A failing step's error holds the exit status and the last line
+  of stderr (at most 300 bytes), masked.
+- `http`, `run_sql`: the step's `with` is the agent action's arguments and the
+  step output is that action's result as JSON. They are the agent's own
+  `http` and `run_sql`. Header values and the DSN are added to
+  the masker.
+- `download`: `https` only, no credentials in the URL, redirects only to
+  `https`, and `headers` are dropped on a redirect to another host. The file is
+  written beside the destination and renamed after the checksum matches.
+  `checksum` is optional, as in `BUILD.md`; the step output records the SHA-256
+  it computed. Limit 4 GiB.
+- `file`: relative paths start in the bundle (`dest` too). A relative `src` is
+  read through the bundle's root, so `..` and links cannot leave it. `mode` is
+  octal text (`"0755"`) or the number YAML gives for `0755`; a number above 0777
+  is refused as a likely decimal mistake, and setuid, setgid and sticky are not
+  supported. `remove` refuses a filesystem root and the bundle directory.
+  `chmod` is an error on Windows. `archive` writes zip and tar.gz.
+- `git`: `https` only, `go-git`, no `git` binary and no host git configuration.
+  `ref` may be a branch, a tag, a `refs/` name or a full commit hash; `depth`
+  defaults to 1. `dest` must be empty or new. The step output is
+  `{"commit","dest"}`.
+- `template`: **extension** of `BUILD.md`: files render with the same context as
+  a `with` (`params`, `steps`, `manifest_dir`, `env`) plus `vars`, using the
+  manifest's delimiters. A new file gets mode 0600 because it may hold a secret;
+  an existing file keeps its mode.
+- `config-patch`: YAML keeps comments, order, quoting of text and the file's
+  indent; JSON keeps the layout of what it does not touch (a new key is
+  appended in compact form); TOML loses comments. A path is `a.b[0].c` with `\.`
+  for a dot. `index == length` appends; further is an error. Deleting a missing
+  path is not an error. **Extension:** an operation takes exactly one of `value`
+  (text stays text), `json_value` (a JSON document, typed), or `delete: true`.
+  The file must exist. An operation list that changes nothing leaves the file
+  untouched, and a failing list changes nothing.
+
+### Result
+
+`output` is `{"workflow","mode","layers","steps","outputs"}`. Besides
+`succeeded`, `failed` and `ignored`, a step's status can be `skipped` (a
+failure or cancel came first), `cancelled` and, in plan mode, `planned`. A step
+row has `retries` and, in plan mode, `plan`. `outputs` holds each output key's
+stdout; the oldest is dropped first when the whole is over 1 MiB and
+`truncated` is set. The job's exit code is 1 and `error` names the first
+failing job and step when any step failed.
+
+### Plan mode
+
+Nothing runs. The actions here do not implement `registry.Planner`, so a plan
+of a bundle that uses only them lists layers, jobs, steps and retries and
+nothing more. A step whose `with` needs an output of an earlier step is listed
+with a note. `helm` and `kube-apply` show diffs through `Planner`.
+The mode, bundle, allowlist and `with` checks run exactly as in run mode.
+
+### Allowlist
+
+Every step's `uses` must be in the agent's `allowed_actions` (the
+rule); that is checked for all steps before the first runs.
+
+## ssh, winrm, windows_shell
+
+Choices made where `BUILD.md` says nothing, or where it differs. Each is the
+narrower one.
+
+### Common
+
+- Errors read `appdeploy: <action>: <host>: <detail>` and are passed through the
+  job's masker. A command's stderr is quoted in the error (last 500 bytes,
+  masked).
+- Output (`steps.<key>`): one host gives that host's stdout; several hosts give
+  a JSON object of host to stdout. Each stream is cut at 1 MiB.
+- `parallel` (default true) tries every host and reports every failure; with
+  `parallel: false` the first failure stops the rest.
+- `timeout` is the connect timeout (a Go duration, or seconds). The job and step
+  deadlines apply on top and stop everything.
+- `Check` rejects unknown fields (nested too) and missing `hosts` or
+  command/upload before any step runs. A value that still holds `{{ }}` is not
+  judged then; `Run` judges it.
+- `upload.src` (ssh and winrm) must lie inside the bundle or the job's work
+  directory. A workflow cannot send other files of the agent's host. Links in a
+  source tree are refused.
+
+### ssh
+
+- `known_hosts` is relative to the bundle. With `strict_host_key` true (the
+  default) and no `known_hosts`, `~/.ssh/known_hosts` is used; if that is missing
+  the step fails. `strict_host_key: false` is the one documented opt-out and has
+  no other switch. If `known_hosts` holds the host under a key type other than
+  the one the server offers first, the connection is retried asking for the known
+  types; the key is still verified.
+- Keys with a passphrase are not supported (nothing in the contract supplies one).
+- `push_key`: `true` installs the public key of `key` into `~/.ssh/authorized_keys`
+  (once); a string is the path of another private key whose public half is
+  installed. Only the public key is sent.
+- `upload.dest`: a file goes to `dest`, or into it when it ends in `/` or is a
+  directory; a directory's contents go into `dest`. `mode` is octal; without it
+  the source's permission bits are kept.
+- `become`: `flags` default to `-n` for sudo and nothing for the others; each
+  flag is quoted. `-n` is dropped when a password is given. `su` runs
+  `su -l <user> -c <cmd>` with no password (a password for anything but sudo is
+  an error). A user name must match `[A-Za-z0-9_.][A-Za-z0-9_.@\-]*`, so it cannot
+  be taken for an option.
+
+### winrm
+
+- `auth` defaults to `ntlm`. `protocol` defaults to `https`. `ntlm` over http uses
+  the library's NTLM message sealing; `kerberos` over http turns on message
+  encryption. `basic` over http is refused.
+- `timeout` also sets the WinRM operation timeout.
+- Long scripts: BUILD.md says "over 6,000 bytes". The encoded command is about
+  2.7 times the script and a WinRM command line may hold 8,191 characters, so the
+  step uploads the script when the **encoded command line** passes 6,000
+  characters (a script of about 2,200 characters). The file goes to `%TEMP%`
+  and is removed on every path.
+- `upload.dest` is a Windows path. Chunks (`chunk_kb`, default 8, at most 64)
+  travel on stdin, not on the command line. An existing file is replaced.
+- Exit codes: PowerShell commands end with a small suffix that returns the exit
+  code of the last command (`exit N` of a native command, 1 for a cmdlet error).
+  The serialized error stream (CLIXML) is turned back into text.
+- `become`: needs a user and a password (the connection's by default). The
+  password and the command reach the registering script on stdin; the script
+  text holds neither. The run directory is
+  `%ProgramData%\imas-appdeploy-<id>`, with inheritance removed and rights for
+  the become user, Administrators and SYSTEM only. `task_name` replaces an
+  existing task of that name (`-Force`). The wrapper is a `.cmd` file that
+  redirects the streams to files, so bytes are not re-encoded. Polling is every
+  2 seconds. `timeout` (30 minutes) ends the task and fails the step.
+
+### windows_shell
+
+- `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File <script>`;
+  the script is a file in the job's work directory (UTF-8 with BOM), removed at
+  the end. The cancel kills `powershell.exe`; grandchildren are removed by the
+  Job Object that the runtime puts around the whole child process.
+
+## Kubernetes and helm
+
+Choices made where `BUILD.md` says nothing or is ambiguous.
+
+### Both actions with a plan
+
+Only `kube-apply` and `helm` implement `registry.Planner`. The other actions
+change something directly, so the engine lists them in a plan without a diff.
+
+### kubeconfig
+
+- A path (absolute, or relative to the bundle and not leaving it) or inline YAML
+  (anything with a newline, or that starts `apiVersion:`). Inline content stays
+  in memory, including for helm, which gets it through an in-memory REST client
+  getter.
+- **Refused:** a user with `exec` or `auth-provider` (they run a program, which
+  the action list does not cover) and a cluster with
+  `insecure-skip-tls-verify`. There is no way to turn either on.
+- Tokens, passwords, client keys and inline content are added to the masker
+  before anything can fail.
+
+### Arguments
+
+- Integers and bools may arrive as text (`"3"`, `"true"`), since a rendered
+  template is text. Other types are errors, and the error never quotes the value.
+- `kube-resource`: `spec` / `spec_file` is the **whole object** (`apiVersion`,
+  `kind`, ...), and its kind must match `kind`. `patch` is a strategic merge
+  patch (the kinds are all built in). `get`/`list` of Secrets return the values
+  as stored and register them with the masker.
+- `kube-apply`: manifests are bundle-relative files or `https://` URLs (no
+  redirect to http, no TLS skip, 10 MB cap). Namespaces and CRDs apply first.
+  Server-side apply forces conflicts (the job is the owner); `server_side:
+  false` creates or replaces. A namespaced object with another namespace than
+  `namespace` is an error.
+- `kube-rollout`: extension `kind` (`deployment` default, `statefulset`,
+  `daemonset`); `pause`, `resume` and `undo` are for deployments only.
+- `kube-pod-restart` refuses a pod with no controller, since deleting it would
+  not restart it.
+- `kube-logs`: output is capped at 1 MB; a `fail_on_patterns` match fails the
+  step without quoting the line.
+- `kube-port-forward`: with `http_check` the forward ends after the check; with
+  none it stays for `duration`. Local port 0 picks a free port.
+- `kube-node drain` cordons first, then evicts; `grace_period` 30, 10 minute
+  limit.
+
+### helm
+
+- `chart`: a directory or archive in the bundle, an `oci://` reference, or a
+  chart name with the extension `repo_url` (https). **`repo/name` is not
+  supported**, since the agent has no repository list.
+- **Remote charts must be pinned**: an exact version (not a range or tag) or an
+  `@sha256:` digest, in the spirit of the bundle rule.
+- `install` and `upgrade` are both upgrade-or-install. Merge order: `values_files`
+  (in order), `values`, `set` (a map or `name=value` list, as `--set`).
+- `wait` waits for the resources (kstatus watcher); otherwise only for hooks.
+  The release store is helm's usual Secret driver.
+- Helm's repository, registry and cache paths are inside the job's work
+  directory, not the host's home.
+- Plan: renders with a server dry run (client dry run if that fails or the
+  cluster is unreachable, with a note) and diffs per object against the stored
+  release. Hooks are not diffed. Nothing is stored.
+
+### Added at integration
+
+- `kube-apply` plan: a new object in a namespace that does not exist yet is
+  shown as "would be created" from the manifest as written, with a note that the
+  server has not checked it (a server dry run cannot go into a missing
+  namespace).
+
+## Collector configuration
+
+Choices made where `BUILD.md` says nothing or where a collector's real behaviour
+forced one. Each is the narrower option.
+
+### Wire
+
+- `version`, `counter` are JSON integers. `signature` is base64 (standard, with
+  padding), 64 bytes, as in the job envelope. `not_after` is RFC 3339.
+- **`manifests` carries one or two manifests**: one for the agent's own tenant
+  and, if there are shared files, one with `tenant` `"*"`. Each is signed
+  alone, lists only its own tenant's files, and has the agent's group. The
+  agent merges them (a tenant file replaces a shared file of the same
+  collector and name) and hashes the merged list. The text of BUILD.md says
+  "the merged manifest list", which this reads as "the lists of the manifests,
+  merged". A response without a manifest is refused, an empty set included: an
+  empty manifest says "nothing" with a signature.
+- A file's `tenant` is the manifest it belongs to. `files` holds every file of
+  both manifests, shared ones included, and **exactly** those: a file no
+  manifest lists, or a listed file not sent, or one whose version or sha256
+  differs from its entry, refuses the whole set.
+- Files or manifest entries for a collector the agent did not list in its
+  request's `collectors` refuse the set.
+- The set hash is checked after the merge and must equal the response's `hash`.
+- Limits: 500 files, 1 MiB per file (decoded), 32 MiB per response.
+- **Extension to the request:** `reason` (string, omitted when empty). It says
+  why the last response was refused (`rejected: ...`, `expired manifest`), since
+  no collector owns that failure. `collector_status` is always present, with an
+  entry for every installed collector.
+- `agent_stats` carries `uptime_s`; `restarts` is always 0 and the rest
+  is left out.
+
+### Verification and what is remembered
+
+- Order: manifest signatures, then expiry, then counters, then file signatures,
+  content and versions, then the exact match, then the hash. An expired
+  manifest is reported as `stale` **only if its signature is valid**; otherwise
+  it is just refused.
+- Expiry uses the agent's clock. `server_time` is not used.
+- Remembered on disk (`<state_dir>/configsync/state.json`, replaced atomically):
+  highest file version and its sha256 per `<tenant>/<collector>/<name>`; highest
+  manifest counter and a hash of its file list per `<tenant>/<group>`. All of
+  it is keyed by tenant, never by agent or group alone. It is updated once a
+  response has passed verification, before it is applied, so a set that fails to
+  apply cannot be replayed at a lower number either.
+- A lower counter or version is refused. An **equal** one is accepted if it
+  carries the same file list or content (a re-signed manifest with a later
+  `not_after`), and refused if not.
+- A state file that exists but cannot be parsed stops the loop: starting empty
+  would forget the highest numbers.
+- `hash` in the request is the hash of the last set that was verified and
+  tried, whether or not it applied. A set that was *refused* does not change
+  it, so the server keeps sending it and the agent keeps refusing it at the
+  normal poll rate, and reports `failed` with the reason.
+
+### State and health reported
+
+- `state` is `applying` during an apply, `applied` when every collector
+  applied, `failed` when any did not or when a set was refused, `stale` when the
+  last manifest had expired. A collector's `state` uses the same words.
+- `last_good_hash` of a collector is the set hash at which that collector last
+  applied (or was found unchanged). A collector that was left alone because its
+  files did not change still moves to the new set hash.
+- `health` is measured at every poll by running the collector's health step.
+  `stopped` is for a program that cannot be started and a connection that is
+  refused; `unhealthy` is anything else that fails.
+
+### Applying
+
+- `agent.json` `collectors.<name>`: `config_dir`, `validate`, one of `reload` or
+  `restart`, `health`, `timeout_seconds` (default 30; each step's limit, and
+  how long health may take to come up after a reload). Steps are commands (no
+  shell) or HTTP requests (2xx is success, no redirects).
+- A collector's directory is replaced as a whole: written to `<dir>.new`,
+  validated there, the live one moved to `<dir>.last-good`, the new one moved
+  in, reloaded, health polled once a second. On any failure the last good
+  directory is moved back and the collector reloaded again. The `.new` and
+  `.last-good` names sit beside `config_dir`, so its parent must be writable.
+  `.last-good` is kept after success.
+- Files are compared with the live directory (content hashes, not state): a
+  collector is reloaded only when its files differ.
+- An empty set for a collector with files: the directory is replaced by an
+  empty one without validation (there is nothing to validate) and the collector
+  is reloaded.
+- A crash is recovered from at the next start: a leftover `.new` goes; a
+  missing live directory comes back from `.last-good`; a collector recorded as
+  `applying` is put back on its last good set, reloaded, and reported `failed`
+  with "interrupted". Because that set's hash was already recorded as tried,
+  the server is not asked to resend it.
+- The apply holds `lock.Shared(lock_file)`. The sync loop itself does not hold
+  it between polls, so an updater waiting for the exclusive lock waits only for
+  an apply in progress.
+- Polling: 60 s (or `sync.poll_seconds`) plus up to 10% jitter, a random first
+  delay up to one interval, exponential back-off to 15 minutes after any answer
+  that is not 200 or 204 or any transport error, and one immediate poll after
+  an apply. A refused set is not a transport error and does not back off.
+
+### Collector commands (checked against Fluent Bit v5.2.2, Alloy v1.23.0, OpenTelemetry Collector v0.167.0)
+
+- **Fluent Bit: `--config` given twice uses only the last file**, and `--dry-run`
+  then reports success for a set whose first file is broken. The command must
+  therefore validate one file that includes the rest. The placeholder `{main}`
+  in a validate command is a file written beside the staging directory with one
+  `@INCLUDE <path>` line per file, in name order; use
+  `fluent-bit --dry-run -c {main}`. (Paths with whitespace are refused.) The
+  live collector's own main file includes `<config_dir>/*.conf`.
+- Fluent Bit reloads on SIGHUP (`Hot_Reload On`). A *failed* reload (a config it
+  rejects) is logged and ignored and the old one keeps running, so the health
+  check cannot show it; the dry run beforehand is what catches that. Its health
+  endpoint (`/api/v1/health`) needs `Health_Check On`.
+  `POST /api/v2/reload` did not complete reliably (empty reply) and is not used.
+- **Alloy:** `alloy validate <dir>`; reload `POST /-/reload`, which answers 400
+  when the new set does not load; health `GET /-/healthy`, which answers 500
+  ("unhealthy components: ...") while a component that evaluated badly is
+  running. **A set that builds only partly** (a component that fails at
+  evaluation, for instance a `local.file` on a missing path) is reported by the
+  reload as 400 and leaves the other components running; `/-/ready` stays 200.
+  The agent treats the 400 as a failed reload, restores the last good set and
+  reloads it; `/-/healthy` is 200 again afterwards. Use `/-/healthy`, not
+  `/-/ready`, as the health step.
+- **OpenTelemetry Collector:** `otelcol validate --config={file}` (repeated per
+  file; merged in name order, which was checked: a later file completes an
+  earlier one). It has no reload endpoint: SIGHUP re-reads the *same list of
+  files*, so a set whose file names change needs `restart`, with a service
+  wrapper that lists the directory. The `health_check` extension has to be in
+  the set or the collector's own config.
+
+### jobctl
+
+- `jobctl config -dir <d> [-shared-dir <d>] [-counter n] [-version n] [-valid
+  d] [-fault f] -out set.json`: files are `<d>/<collector>/<name>`. The output
+  is the body of the 200 response. `-version` applies to every file.
+- Faults: `bad-signature`, `missing-file`, `extra-file`, `old-counter` (the
+  counter is `-counter` minus one), `unknown-key`, `wrong-group`,
+  `wrong-tenant`, `expired`.
+- `jobctl serve-sync -set set.json [-addr 127.0.0.1:8443] [-log f]
+  [-ready-file f]`: mTLS (client certificate required, signed by the test CA).
+  The identity is the certificate's URI SAN; a certificate for another agent
+  gets 403, as does a request whose `agent_id` differs. The set file is read on
+  every request. 204 when `hash` equals the set's hash, 200 otherwise.
+- Both use `configsync.Build`, so the agent and the test backend share the
+  signing code. The independent anchor is `TestSetHashVectors` (hash vectors
+  from BUILD.md); the canonical JSON of a signature is the same `canon` the
+  jobs use.
+
+## Updates
+
+BUILD.md gives the manifest fields but not its framing. Choices:
+
+- `update.v1` = `{"version":1,"tenant","group","sealed":{alg,key_id,enc,ciphertext}}`.
+  The sealed plaintext is the signed manifest JSON. HPKE as for jobs (X25519,
+  HKDF-SHA256, AES-128-GCM), `info` empty, AAD = canonical JSON of
+  `{"purpose":"update.v1","tenant","group"}`.
+- Manifest `version` is the format version (1). The signature is Ed25519 over
+  canonical JSON of every field except `signature`; `key_id` selects a release key.
+  Unknown fields are refused even when signed.
+- Only component `agent` is installable; any other component fails the update.
+  Entries for other os/arch are ignored; exactly one must match this platform.
+- Repository layout: `<repo>/agent/<version>/<os>-<arch>/agent[.exe]`.
+- Versions are `MAJOR.MINOR.PATCH[-pre]`, no build metadata; `0.0.0-dev` is the
+  unset build version and sorts below `0.0.0`.
+- No expiry in the manifest: a replay can only install a version that is newer
+  than the highest installed, so it repeats the signed intent.
+- Health: record version == manifest version and `time` after the start call.
+- The updater does not update itself (component `updater` is refused).

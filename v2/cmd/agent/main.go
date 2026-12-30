@@ -1,4 +1,4 @@
-// Command agent runs jobs. In this first step the job comes from a file.
+// Command agent runs jobs. Until service mode is built, a job comes from a file.
 package main
 
 import (
@@ -15,6 +15,9 @@ import (
 
 	"github.com/yogzblr/imas/v2/internal/actions"
 	"github.com/yogzblr/imas/v2/internal/agent"
+	"github.com/yogzblr/imas/v2/internal/joblog"
+	"github.com/yogzblr/imas/v2/internal/secret"
+	"github.com/yogzblr/imas/v2/internal/version"
 )
 
 func main() {
@@ -28,8 +31,19 @@ func run(args []string) error {
 	if len(args) == 1 && args[0] == agent.ChildCommand {
 		return child(os.Stdin, os.Stdout)
 	}
-	if len(args) == 0 || args[0] != "run" {
-		return errors.New("usage: agent run -config agent.json -job job.json -result result.json")
+	const usage = "usage: agent run -config agent.json -job job.json -result result.json | agent serve -config agent.json | agent service install|uninstall|start|stop|status -config agent.json | agent selftest -config agent.json | agent version"
+	switch {
+	case len(args) > 0 && args[0] == "serve":
+		return serveCmd(args[1:])
+	case len(args) > 0 && args[0] == "service":
+		return serviceCmd(args[1:])
+	case len(args) == 1 && args[0] == "version":
+		fmt.Println(version.Version)
+		return nil
+	case len(args) > 0 && args[0] == "selftest":
+		return selftest(args[1:])
+	case len(args) == 0 || args[0] != "run":
+		return errors.New(usage)
 	}
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	config := fs.String("config", "agent.json", "agent identity and keys")
@@ -60,8 +74,13 @@ func run(args []string) error {
 	defer out.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	log := joblog.New(os.Stderr, "", 0, &secret.Masker{})
+	start := time.Now()
 	res, err := agent.Run(ctx, c, record, agent.SelfExecutor, time.Now)
+	log.Log(joblog.Event{Scope: joblog.ScopeAgent, Phase: joblog.Completed, Duration: time.Since(start), Err: err})
 	if err != nil {
+		// Windows cannot remove an open file.
+		out.Close()
 		_ = os.Remove(*result)
 		return err
 	}
@@ -69,10 +88,40 @@ func run(args []string) error {
 	return err
 }
 
-func child(in io.Reader, out io.Writer) error {
-	var req actions.Request
-	if err := json.NewDecoder(in).Decode(&req); err != nil {
+func selftest(args []string) error {
+	fs := flag.NewFlagSet("selftest", flag.ContinueOnError)
+	config := fs.String("config", "agent.json", "agent identity and keys")
+	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	return json.NewEncoder(out).Encode(actions.Run(context.Background(), req))
+	c, err := agent.LoadConfig(*config)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := agent.SelfTest(ctx, c, agent.SelfExecutor); err != nil {
+		return fmt.Errorf("selftest: %w", err)
+	}
+	fmt.Println("ok")
+	return nil
+}
+
+// child runs one action. The request is the first JSON value on stdin, and
+// stdin stays open: when it ends, the core wants the
+// action stopped, so the context is cancelled and the action answers with what
+// it has. This also stops the action if the core dies.
+func child(in io.Reader, out io.Writer) error {
+	dec := json.NewDecoder(in)
+	var req actions.Request
+	if err := dec.Decode(&req); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		_, _ = io.Copy(io.Discard, io.MultiReader(dec.Buffered(), in))
+		cancel()
+	}()
+	return json.NewEncoder(out).Encode(actions.Run(ctx, req))
 }

@@ -1,0 +1,16 @@
+{
+  "collectors": {
+    "alloy": {
+      "config_dir": "C:\\ProgramData\\imas\\collectors\\alloy.d",
+      "validate": {"command": ["C:\\Program Files\\GrafanaLabs\\Alloy\\alloy-windows-amd64.exe", "validate", "{dir}"]},
+      "reload":   {"url": "http://127.0.0.1:12345/-/reload", "method": "POST"},
+      "health":   {"url": "http://127.0.0.1:12345/-/healthy"}
+    },
+    "otel-collector": {
+      "config_dir": "C:\\ProgramData\\imas\\collectors\\otelcol.d",
+      "validate": {"command": ["C:\\Program Files\\OpenTelemetry Collector\\otelcol.exe", "validate", "--config={file}"]},
+      "restart":  {"command": ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "Restart-Service otelcol"]},
+      "health":   {"url": "http://127.0.0.1:13133/"}
+    }
+  }
+}
