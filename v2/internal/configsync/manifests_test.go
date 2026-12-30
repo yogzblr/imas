@@ -2,6 +2,7 @@ package configsync
 
 import (
 	"context"
+	"maps"
 	"strings"
 	"testing"
 )
@@ -40,38 +41,46 @@ func TestResponseMissingAManifestIsRefused(t *testing.T) {
 	} {
 		for _, keep := range []string{SharedTenant, "acme"} {
 			t.Run(name+", keep "+keep, func(t *testing.T) {
-				e := newEnv(t)
-				full := e.set(1, sets.shared, sets.own)
+				f := newFixture(t)
+				full := f.build(t, sets.shared, sets.own)
 				if len(full.Manifests) != 2 {
 					t.Fatalf("a full response has %d manifests, want 2", len(full.Manifests))
 				}
-				e.srv.serve(full)
-				s := e.syncer()
-				e.once(s)
-				if s.rejection != "" {
-					t.Fatalf("full response refused: %s", s.rejection)
+				if _, err := f.verifier(newState()).Verify(full); err != nil {
+					t.Fatalf("full response refused: %v", err)
 				}
-				before := readDir(t, e.fb)
-
-				// Handed to the syncer directly: the test server answers 204
-				// when only the manifests differ.
-				applied, err := s.handle(context.Background(), keepOnly(full, keep))
-				if err != nil {
-					t.Fatal(err)
-				}
-				if applied || !strings.Contains(s.rejection, "manifest") || s.st.State != StateFailed {
-					t.Fatalf("applied=%v state=%s rejection=%q", applied, s.st.State, s.rejection)
-				}
-				after := readDir(t, e.fb)
-				if len(after) != len(before) {
-					t.Fatalf("directory changed: %v -> %v", before, after)
-				}
-				for k, v := range before {
-					if after[k] != v {
-						t.Fatalf("%s changed: %q -> %q", k, v, after[k])
-					}
-				}
+				mustFail(t, f.verifier(newState()), keepOnly(full, keep), "manifest")
 			})
 		}
+	}
+}
+
+// What the review saw on disk: the tenant's override replaced by the shared
+// file, or the shared baseline deleted.
+func TestOmittedManifestLeavesTheDirectory(t *testing.T) {
+	for _, keep := range []string{SharedTenant, "acme"} {
+		t.Run("keep "+keep, func(t *testing.T) {
+			e := newEnv(t)
+			full := e.set(1,
+				[]Source{src("fluent-bit", "010-base.conf", "shared baseline\n", 1), src("fluent-bit", "020-out.conf", "shared default\n", 1)},
+				[]Source{src("fluent-bit", "020-out.conf", "tenant override\n", 1)})
+			e.srv.serve(full)
+			s := e.syncer()
+			e.once(s)
+			before := readDir(t, e.fb)
+			if len(before) != 2 {
+				t.Fatalf("applied %v (%s)", before, s.rejection)
+			}
+			applied, err := s.handle(context.Background(), keepOnly(full, keep))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if applied || s.st.State != StateFailed || !strings.Contains(s.rejection, "manifest") {
+				t.Fatalf("applied=%v state=%s rejection=%q", applied, s.st.State, s.rejection)
+			}
+			if after := readDir(t, e.fb); !maps.Equal(before, after) {
+				t.Fatalf("directory changed: %v -> %v", before, after)
+			}
+		})
 	}
 }
