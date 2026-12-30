@@ -45,8 +45,10 @@ func Serve(ctx context.Context, c Config, run Executor, log *joblog.Logger) erro
 	if err := r.Sweep(); err != nil {
 		log.Log(joblog.Event{Scope: joblog.ScopeAgent, Phase: joblog.Failed, Err: fmt.Errorf("sweep: %w", err)})
 	}
+	// Not fatal: the next tick writes it again, and an agent that exits here
+	// is not restarted by the Windows service manager.
 	if err := writeHealth(c); err != nil {
-		return fmt.Errorf("health file: %w", err)
+		log.Log(joblog.Event{Scope: joblog.ScopeAgent, Phase: joblog.Failed, Err: fmt.Errorf("health file: %w", err)})
 	}
 
 	var wg sync.WaitGroup

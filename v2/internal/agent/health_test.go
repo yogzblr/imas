@@ -31,7 +31,8 @@ func TestServeSurvivesAFailedHealthWrite(t *testing.T) {
 	select {
 	case err := <-done:
 		t.Fatalf("serve ended: %v", err)
-	case <-time.After(time.Second):
+	// Longer than the write keeps trying.
+	case <-time.After(5 * time.Second):
 	}
 	cancel()
 	if err := <-done; err != nil {
