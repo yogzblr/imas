@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -166,17 +164,10 @@ func (e *engine) prepare() (err error) {
 	if err != nil {
 		return errors.New("appdeploy: workflow file cannot be read")
 	}
-	text, err := e.render.RenderLater(string(data), e.context(nil), e.keeper())
-	if err != nil {
-		return fmt.Errorf("appdeploy: workflow: %w", err)
-	}
-	if e.wf, err = ParseWorkflow(text); err != nil {
+	if e.wf, err = e.loadWorkflow(string(data)); err != nil {
 		return err
 	}
 	if e.layers, err = e.wf.Layers(); err != nil {
-		return err
-	}
-	if err := e.checkTagsOutsideWith(); err != nil {
 		return err
 	}
 	return e.checkSteps()
@@ -187,7 +178,7 @@ func (e *engine) readBundleFile(name string) ([]byte, error) {
 	return e.rootDir.ReadFile(strings.TrimPrefix(strings.ReplaceAll(name, "\\", "/"), "./"))
 }
 
-// context builds what templates see. steps is nil in the first pass.
+// context builds what templates see. steps is nil before the workflow runs.
 func (e *engine) context(steps map[string]any) map[string]any {
 	params := make(map[string]any, len(e.params))
 	for k, v := range e.params {
@@ -202,100 +193,6 @@ func (e *engine) context(steps map[string]any) map[string]any {
 		ctx["steps"] = steps
 	}
 	return ctx
-}
-
-// plainText is what the first pass may write into the workflow text: it cannot
-// change the YAML around it and holds no template delimiter.
-var plainText = regexp.MustCompile(`^[A-Za-z0-9_./+~][A-Za-z0-9_./:=+~@ -]*$`)
-
-func yamlSafe(s string) bool {
-	return plainText.MatchString(s) && !strings.Contains(s, ": ") && !strings.HasSuffix(s, " ") && !strings.HasSuffix(s, ":")
-}
-
-// keeper decides which tags wait for the second pass: those that use steps,
-// any secret, and any value that is not plain text. Such a value in the first
-// pass could turn into YAML structure or into a template.
-func (e *engine) keeper() func(string) bool {
-	unsafe := map[string]bool{}
-	for name, v := range e.params {
-		if _, isSecret := e.o.Secrets[name]; isSecret || !safeValue(v) {
-			unsafe[name] = true
-		}
-	}
-	var res []*regexp.Regexp
-	for _, name := range slices.Sorted(maps.Keys(unsafe)) {
-		n := regexp.QuoteMeta(name)
-		res = append(res, regexp.MustCompile(`\bparams\s*(\.\s*`+n+`\b|\[\s*['"]`+n+`['"]\s*\])`))
-	}
-	whole := regexp.MustCompile(`\bparams\b(\s*[^.\[\s]|\s*$)`)
-	unsafeAny := len(unsafe) > 0
-	unsafeVars := regexp.MustCompile(`\b(manifest_dir|env)\b`)
-	unsafeEnv := !yamlSafe(e.dir)
-	for _, v := range e.env {
-		if !yamlSafe(v) {
-			unsafeEnv = true
-		}
-	}
-	return func(inner string) bool {
-		if tmpl.StepsRef.MatchString(inner) {
-			return true
-		}
-		if unsafeEnv && unsafeVars.MatchString(inner) {
-			return true
-		}
-		if unsafeAny && whole.MatchString(inner) {
-			return true
-		}
-		for _, re := range res {
-			if re.MatchString(inner) {
-				return true
-			}
-		}
-		return false
-	}
-}
-
-func safeValue(v any) bool {
-	switch x := v.(type) {
-	case string:
-		return yamlSafe(x)
-	case []any:
-		for _, i := range x {
-			if !safeValue(i) {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-// checkTagsOutsideWith refuses a kept tag anywhere but in a step's with: no
-// second pass would ever fill it in.
-func (e *engine) checkTagsOutsideWith() error {
-	bad := func(what, s string) error {
-		if e.render.HasDelimiters(s) {
-			return fmt.Errorf("appdeploy: workflow: %s uses steps, a secret or a value that is not plain text; that is only allowed in a step's with", what)
-		}
-		return nil
-	}
-	for _, j := range e.wf.Jobs {
-		if err := bad("job name", j.Name); err != nil {
-			return err
-		}
-		for _, n := range j.Needs {
-			if err := bad("needs", n); err != nil {
-				return err
-			}
-		}
-		for _, s := range j.Steps {
-			for what, v := range map[string]string{"step name": s.Name, "uses": s.Uses, "output": s.Output, "retry_delay": s.RetryDelay, "timeout": s.Timeout} {
-				if err := bad(what, v); err != nil {
-					return err
-				}
-			}
-		}
-	}
-	return nil
 }
 
 // checkSteps finds unknown actions and bad "with" fields before any step runs.
@@ -540,11 +437,19 @@ func (e *engine) renderValue(v any, ctx map[string]any) (any, error) {
 	case map[string]any:
 		out := make(map[string]any, len(x))
 		for k, e2 := range x {
+			key, err := e.render.Render(k, ctx)
+			if err != nil {
+				return nil, err
+			}
+			// Two keys rendering to one would let a value replace a sibling.
+			if _, dup := out[key]; dup {
+				return nil, errors.New("appdeploy: two keys of a map in with render to the same text")
+			}
 			r, err := e.renderValue(e2, ctx)
 			if err != nil {
 				return nil, err
 			}
-			out[k] = r
+			out[key] = r
 		}
 		return out, nil
 	case []any:

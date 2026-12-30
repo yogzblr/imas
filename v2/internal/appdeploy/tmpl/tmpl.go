@@ -99,19 +99,27 @@ func (r *Renderer) Render(src string, ctx map[string]any) (out string, err error
 	if !r.hasTags(src) {
 		return src, nil
 	}
-	loader, err := loaders.NewMemoryLoader(map[string]string{"/template": src})
+	t, err := r.parse(src)
 	if err != nil {
 		return "", err
-	}
-	t, err := exec.NewTemplate("/template", r.cfg, loader, r.env)
-	if err != nil {
-		return "", fmt.Errorf("template: %s", firstLine(err))
 	}
 	s, err := t.ExecuteToString(exec.NewContext(ctx))
 	if err != nil {
 		return "", fmt.Errorf("template: %s", firstLine(err))
 	}
 	return s, nil
+}
+
+func (r *Renderer) parse(src string) (*exec.Template, error) {
+	loader, err := loaders.NewMemoryLoader(map[string]string{"/template": src})
+	if err != nil {
+		return nil, err
+	}
+	t, err := exec.NewTemplate("/template", r.cfg, loader, r.env)
+	if err != nil {
+		return nil, fmt.Errorf("template: %s", firstLine(err))
+	}
+	return t, nil
 }
 
 func (r *Renderer) hasTags(src string) bool {
@@ -131,59 +139,45 @@ func firstLine(err error) string {
 	return s
 }
 
-// RenderLater renders src as the first of two passes. A variable tag for which
-// keep returns true (its text is given, without delimiters) is left as it is
-// for the second pass. A block tag that keep selects is an error.
-func (r *Renderer) RenderLater(src string, ctx map[string]any, keep func(inner string) bool) (string, error) {
-	var kept []string
-	var out bytes.Buffer
-	rest := src
-	for {
-		i, kind := r.nextTag(rest)
-		if i < 0 {
-			out.WriteString(rest)
-			break
+// Validate reports whether src parses as a template.
+func (r *Renderer) Validate(src string) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = errors.New("template: the template engine failed on this input")
 		}
-		out.WriteString(rest[:i])
-		rest = rest[i:]
-		var pair [2]string
+	}()
+	if !r.hasTags(src) {
+		return nil
+	}
+	_, err = r.parse(src)
+	return err
+}
+
+// BlockTags returns the text inside each block tag of src, without delimiters.
+func (r *Renderer) BlockTags(src string) []string {
+	var tags []string
+	for {
+		i, kind := r.nextTag(src)
+		if i < 0 {
+			return tags
+		}
+		src = src[i:]
+		pair := r.delims.Var
 		switch kind {
-		case 'v':
-			pair = r.delims.Var
 		case 'b':
 			pair = r.delims.Block
-		default:
+		case 'c':
 			pair = r.delims.Comment
 		}
-		end := indexTagEnd(rest, len(pair[0]), pair[1])
+		end := indexTagEnd(src, len(pair[0]), pair[1])
 		if end < 0 {
-			// Let the engine report it.
-			out.WriteString(rest)
-			rest = ""
-			break
+			return tags // Validate reports it
 		}
-		tag := rest[:end+len(pair[1])]
-		inner := tag[len(pair[0]) : len(tag)-len(pair[1])]
-		switch {
-		case kind != 'c' && keep(inner):
-			if kind == 'b' {
-				return "", errors.New("template: a block tag may not use steps, secrets or values that are not plain text; use them in a variable tag inside a step's with")
-			}
-			out.WriteString(fmt.Sprintf("\x00imas-keep-%d\x00", len(kept)))
-			kept = append(kept, tag)
-		default:
-			out.WriteString(tag)
+		if kind == 'b' {
+			tags = append(tags, src[len(pair[0]):end])
 		}
-		rest = rest[len(tag):]
+		src = src[end+len(pair[1]):]
 	}
-	s, err := r.Render(out.String(), ctx)
-	if err != nil {
-		return "", err
-	}
-	for i, tag := range kept {
-		s = strings.ReplaceAll(s, fmt.Sprintf("\x00imas-keep-%d\x00", i), tag)
-	}
-	return s, nil
 }
 
 // nextTag finds the earliest opening delimiter. The block and comment openers

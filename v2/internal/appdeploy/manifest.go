@@ -264,18 +264,15 @@ const (
 	maxDuration = 24 * time.Hour
 )
 
-// ParseWorkflow parses rendered workflow text and checks its structure: names
-// are unique, outputs are unique, needs name existing jobs and form no cycle.
-func ParseWorkflow(text string) (*Workflow, error) {
-	var w Workflow
-	if err := strictYAML([]byte(text), &w); err != nil {
-		return nil, fmt.Errorf("appdeploy: workflow: %w", err)
-	}
+// check checks the structure of a workflow: names are unique, outputs are
+// unique, needs name existing jobs and form no cycle. It also sets the parsed
+// durations.
+func (w *Workflow) check() error {
 	if len(w.Jobs) == 0 {
-		return nil, errors.New("appdeploy: workflow: no jobs")
+		return errors.New("appdeploy: workflow: no jobs")
 	}
 	if len(w.Jobs) > maxJobs {
-		return nil, errors.New("appdeploy: workflow: too many jobs")
+		return errors.New("appdeploy: workflow: too many jobs")
 	}
 	jobs := map[string]bool{}
 	outputs := map[string]bool{}
@@ -283,63 +280,61 @@ func ParseWorkflow(text string) (*Workflow, error) {
 	for i := range w.Jobs {
 		j := &w.Jobs[i]
 		if j.Name == "" {
-			return nil, errors.New("appdeploy: workflow: a job has no name")
+			return errors.New("appdeploy: workflow: a job has no name")
 		}
 		if jobs[j.Name] {
-			return nil, fmt.Errorf("appdeploy: workflow: job %q is defined twice", j.Name)
+			return fmt.Errorf("appdeploy: workflow: job %q is defined twice", j.Name)
 		}
 		jobs[j.Name] = true
 		if len(j.Steps) == 0 {
-			return nil, fmt.Errorf("appdeploy: workflow: job %q has no steps", j.Name)
+			return fmt.Errorf("appdeploy: workflow: job %q has no steps", j.Name)
 		}
 		seen := map[string]bool{}
 		for k := range j.Steps {
 			s := &j.Steps[k]
 			if steps++; steps > maxSteps {
-				return nil, errors.New("appdeploy: workflow: too many steps")
+				return errors.New("appdeploy: workflow: too many steps")
 			}
 			if s.Name == "" || s.Uses == "" {
-				return nil, fmt.Errorf("appdeploy: workflow: job %q: a step needs a name and uses", j.Name)
+				return fmt.Errorf("appdeploy: workflow: job %q: a step needs a name and uses", j.Name)
 			}
 			if seen[s.Name] {
-				return nil, fmt.Errorf("appdeploy: workflow: job %q: step %q is defined twice", j.Name, s.Name)
+				return fmt.Errorf("appdeploy: workflow: job %q: step %q is defined twice", j.Name, s.Name)
 			}
 			seen[s.Name] = true
 			if s.Output != "" {
 				if !nameRe.MatchString(s.Output) {
-					return nil, fmt.Errorf("appdeploy: workflow: job %q: step %q: output %q is not a plain identifier", j.Name, s.Name, s.Output)
+					return fmt.Errorf("appdeploy: workflow: job %q: step %q: output %q is not a plain identifier", j.Name, s.Name, s.Output)
 				}
 				if outputs[s.Output] {
-					return nil, fmt.Errorf("appdeploy: workflow: output %q is used twice", s.Output)
+					return fmt.Errorf("appdeploy: workflow: output %q is used twice", s.Output)
 				}
 				outputs[s.Output] = true
 			}
 			if s.Retries < 0 || s.Retries > maxRetries {
-				return nil, fmt.Errorf("appdeploy: workflow: job %q: step %q: retries out of range", j.Name, s.Name)
+				return fmt.Errorf("appdeploy: workflow: job %q: step %q: retries out of range", j.Name, s.Name)
 			}
 			var err error
 			if s.retryDelay, err = parseDuration(s.RetryDelay); err != nil {
-				return nil, fmt.Errorf("appdeploy: workflow: job %q: step %q: retry_delay: %w", j.Name, s.Name, err)
+				return fmt.Errorf("appdeploy: workflow: job %q: step %q: retry_delay: %w", j.Name, s.Name, err)
 			}
 			if s.timeout, err = parseDuration(s.Timeout); err != nil {
-				return nil, fmt.Errorf("appdeploy: workflow: job %q: step %q: timeout: %w", j.Name, s.Name, err)
+				return fmt.Errorf("appdeploy: workflow: job %q: step %q: timeout: %w", j.Name, s.Name, err)
 			}
 		}
 	}
 	for _, j := range w.Jobs {
 		for _, n := range j.Needs {
 			if !jobs[n] {
-				return nil, fmt.Errorf("appdeploy: workflow: job %q needs unknown job %q", j.Name, n)
+				return fmt.Errorf("appdeploy: workflow: job %q needs unknown job %q", j.Name, n)
 			}
 			if n == j.Name {
-				return nil, fmt.Errorf("appdeploy: workflow: job %q needs itself", j.Name)
+				return fmt.Errorf("appdeploy: workflow: job %q needs itself", j.Name)
 			}
 		}
 	}
-	if _, err := w.Layers(); err != nil {
-		return nil, err
-	}
-	return &w, nil
+	_, err := w.Layers()
+	return err
 }
 
 func parseDuration(s string) (time.Duration, error) {
