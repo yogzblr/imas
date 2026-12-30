@@ -39,6 +39,24 @@ type applyArgs struct {
 // roots. Tests set another one.
 var manifestTransport http.RoundTripper
 
+// maxRedirects bounds how far a download is redirected.
+const maxRedirects = 5
+
+// httpsClient follows a few redirects, only to https, and does not pass on the
+// address it came from, whose query may hold a token.
+func httpsClient(timeout time.Duration) *http.Client {
+	return &http.Client{Timeout: timeout, Transport: manifestTransport, CheckRedirect: func(r *http.Request, via []*http.Request) error {
+		if r.URL.Scheme != "https" {
+			return errors.New("redirect to a non-https URL")
+		}
+		if len(via) > maxRedirects {
+			return errors.New("too many redirects")
+		}
+		r.Header.Del("Referer")
+		return nil
+	}}
+}
+
 // maxManifest caps one manifest file or download.
 const maxManifest = 10 << 20
 
@@ -106,13 +124,7 @@ func readManifest(ctx context.Context, env registry.Env, src string) ([]byte, er
 		if err != nil {
 			return nil, fmt.Errorf("%s: bad URL", sourceName(src))
 		}
-		hc := &http.Client{Timeout: 2 * time.Minute, Transport: manifestTransport, CheckRedirect: func(r *http.Request, via []*http.Request) error {
-			if r.URL.Scheme != "https" {
-				return errors.New("redirect to a non-https URL")
-			}
-			return nil
-		}}
-		resp, err := hc.Do(req)
+		resp, err := httpsClient(2 * time.Minute).Do(req)
 		if err != nil {
 			return nil, fmt.Errorf("%s: download failed: %s", sourceName(src), env.Mask.String(urlErr(err)))
 		}

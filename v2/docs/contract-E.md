@@ -32,8 +32,8 @@ change something directly, so the engine lists them in a plan without a diff.
   `kind`, ...), and its kind must match `kind`. `patch` is a strategic merge
   patch (the kinds are all built in). `get`/`list` of Secrets return the values
   as stored and register them with the masker.
-- `kube-apply`: manifests are bundle-relative files or `https://` URLs (no
-  redirect to http, no TLS skip, 10 MB cap). Namespaces and CRDs apply first.
+- `kube-apply`: manifests are bundle-relative files or `https://` URLs (at
+  most 5 redirects, none to http, no `Referer`; no TLS skip, 10 MB cap). Namespaces and CRDs apply first.
   Server-side apply forces conflicts (the job is the owner); `server_side:
   false` creates or replaces. A namespaced object with another namespace than
   `namespace` is an error.
