@@ -1,7 +1,7 @@
 # Stream C: the appdeploy engine and its local actions
 
-Builds step 8a and the plan walk of 8d. `ssh`, `winrm`, `windows_shell` and
-`become` are stream D; the Kubernetes actions and `helm`, and their diffs, are
+Builds step 8a and the plan walk of 8d. `windows_shell` is
+stream D; the Kubernetes actions and `helm`, and their diffs, are
 stream E. They register themselves in the same registry and need no change here.
 
 ## Run it locally

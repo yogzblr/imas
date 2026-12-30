@@ -1,5 +1,8 @@
 # Stream I: integration
 
+> **30 December 2026:** `ssh` and `winrm` and their tests are removed. The
+> notes below record the integration as it was.
+
 ## Done
 
 - All of streams 0 and A to G combined; `internal/deps` removed, `go.mod` tidy.

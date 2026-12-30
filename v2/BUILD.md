@@ -2,6 +2,8 @@
 
 Version 4.0 (29 December 2026). Replaces 3.0: the build is split into parallel sessions, and step 1 of the agent is now on `main` (pull request 339 merged). appdeploy is written from scratch inside the agent (decision 162) and specified in the appendix, consolidated from the appdeploy reference guide and the three build prompts (v2, v3, v4). Covers FR-71 to FR-73, the collector configuration requirements (FR-17, FR-19, FR-54) over the agent sync API, and decisions 156 to 162. Starts from `main` of https://github.com/yogzblr/imas. Nothing below step 1 has been built; every pass criterion is a target.
 
+**Change of 30 December 2026.** The `ssh` and `winrm` appdeploy actions are removed, with `become`, which only they had. An agent runs on every host, so the agent ships no tool for reaching another one: to run something on a host, send its agent a job. `windows_shell` stays. The text below is changed to match.
+
 **How to use**
 
 The sessions cannot see this Project, so put this file in the repository first:
@@ -96,7 +98,7 @@ Stream 0 runs alone. A to G run at the same time and must not depend on each oth
 | A | Runtime: Windows, job directory, `run_as`, service mode, cancel | 2, 3, 4, 9 | `internal/agent`, `internal/service`, `internal/actions/shell*`, `cmd/agent` | 3, 10 |
 | B | `http`, `run_sql`, `goss` actions | 5, 6, 7 | `internal/actions/{httpx,sqlx,gossx}` | its part of 1, 5 |
 | C | appdeploy engine and local actions | 8a, and the plan walk of 8d | `internal/appdeploy/` except `remote`, `kube` | 11, 12 |
-| D | appdeploy `ssh`, `winrm`, `become`, `windows_shell` | 8b | `internal/appdeploy/remote` | 13 (ssh, winrm) |
+| D | appdeploy `windows_shell` | 8b | `internal/appdeploy/remote` | 1 (on Windows) |
 | E | appdeploy Kubernetes, `helm`, plan diffs | 8c, the diffs of 8d | `internal/appdeploy/kube` | 13 (kind) |
 | F | Collector configuration | 10 | `internal/configsync`, `cmd/jobctl/config*.go` | 6, 7, 8 |
 | G | Updater | 11 | `internal/updater`, `cmd/updater`, `cmd/jobctl/update*.go` | 9 except the waiting |
@@ -119,7 +121,7 @@ Everything that two streams would otherwise both edit is written here, once. Stu
 - Do not edit `go.mod`, `go.sum`, `internal/envelope`, `internal/canon`, `internal/agent/config.go` (except stream A) or the interfaces from stream 0. A missing dependency: stop and ask. A wrong interface: change nothing, say what you need, and finish what you can behind it.
 - Write tests against fakes for other streams' parts and list what stream I has to prove for real.
 - Put your run instructions in `v2/docs/<stream>.md`, contract notes in `v2/docs/contract-<stream>.md`, and examples in `v2/examples/<stream>/`.
-- Real services your checks need (sshd, databases, collectors, `kind`) go in your own workflow file.
+- Real services your checks need (databases, collectors, `kind`) go in your own workflow file.
 
 ### Stream I: integration
 
@@ -134,7 +136,7 @@ After A to G are merged: remove `internal/deps`, run `go mod tidy`, prove everyt
 5. **`http`.** Standard library. Method, URL, headers, body, timeout, custom CA, expected status, body contains, value extraction (`tidwall/gjson`). Response capped at 1 MB. No option to skip TLS verification. No credentials forwarded to another host on redirect.
 6. **`run_sql`.** PostgreSQL (pgx), SQL Server (go-mssqldb), MySQL (go-sql-driver/mysql). Parameterised queries, row and size caps, the job deadline applies.
 7. **`goss`.** goss linked as a library; the YAML and its variables travel in the payload; the result is goss's pass and fail report, and a failed validation is a `failed` job. A goss file can run commands, so `goss` is allowed by name. Check the current API in the goss source. goss treats Windows as alpha: report which resource types you tested there.
-8. **App deploy**, to the appendix, in four parts: (8a) manifest, template, DAG and step engine with `shell`, `file`, `download`, `template`, `config-patch`, `git`, `run_sql`, `http`; (8b) `ssh` and `winrm` with `become`, and `windows_shell`; (8c) the Kubernetes actions and `helm`; (8d) plan mode with diffs.
+8. **App deploy**, to the appendix, in four parts: (8a) manifest, template, DAG and step engine with `shell`, `file`, `download`, `template`, `config-patch`, `git`, `run_sql`, `http`; (8b) `windows_shell`; (8c) the Kubernetes actions and `helm`; (8d) plan mode with diffs.
 9. **Service mode and cancel.** `agent serve` picks up job files from an inbox and writes results atomically to an outbox, one executor job and one control job at a time, and runs the sync loop. Install as a systemd unit and a Windows service.
 10. **Collector configuration.** The sync client and apply logic above. `jobctl config -dir <files>` signs a set and its manifest; `jobctl serve-sync` is a local mTLS server for `/v1/agent/sync` that serves it. `-fault` options serve a bad signature, a missing file, an extra file and an old counter.
 11. **Updater.** `jobctl update` writes a manifest (`tenant`, `group`, `ring`, `components` of `component`, `version`, `min_version`, `os`, `arch`, `sha256`; `key_id`; `signature`; `version`), signed with a release key separate from the job key, then HPKE sealed to the updater's key. No URL: the updater reads the binary from a repository (folder or HTTPS base URL) in its own config. Verify signature, SHA-256, OS, arch, ring and `min_version`; refuse an older version. Run the staged binary's `selftest`, take the exclusive lock, stop, swap, start, and roll back if the new agent is not healthy in 60 s. Survive being killed between any of these.
@@ -159,9 +161,10 @@ Unit tests with each step. End-to-end tests build the real binaries, create ever
 | 10 | Service install, start, stop and uninstall |
 | 11 | App deploy: DAG order and cycles, parallel jobs, retries, step timeout, `ignore_errors`, step outputs, a failed job stops the next layer |
 | 12 | App deploy bundles: wrong SHA-256, unpinned source, zip-slip, tar-slip and symlink entries are refused |
-| 13 | `ssh` against a real sshd (with `sudo` become) and `winrm` against the Windows runner itself; Kubernetes actions and `helm` against a `kind` cluster on the Linux runner |
+| 13 | Kubernetes actions and `helm` against a `kind` cluster on the Linux runner |
+| 14 | A workflow using `ssh` or `winrm` is refused before any step runs; the agent imports no SSH client, SFTP or WinRM package |
 
-CI runs `ubuntu-latest` and `windows-latest`: vet, tests (`-race` on Linux), `gofmt` check, licence check, and `CGO_ENABLED=0` builds for linux/amd64, linux/arm64 and windows/amd64 uploaded as artifacts. Real PostgreSQL on both runners; SQL Server and MySQL when a DSN is set. Push and watch with `gh` until your workflows pass. Never make a test pass by weakening or skipping it.
+CI runs `ubuntu-latest` and `windows-latest`: vet, tests (`-race` on Linux), `gofmt` check, licence check, the import check (`scripts/imports.sh`), and `CGO_ENABLED=0` builds for linux/amd64, linux/arm64 and windows/amd64 uploaded as artifacts. Real PostgreSQL on both runners; SQL Server and MySQL when a DSN is set. Push and watch with `gh` until your workflows pass. Never make a test pass by weakening or skipping it.
 
 ## Deliverables
 
@@ -234,8 +237,6 @@ Unknown actions and unknown `with` fields are errors, found before the first ste
 | `git` | `repo`, `dest`, `ref`, `depth` (1), `auth` (`username`, `password`). `go-git`, no git binary |
 | `template` | `src`, `dest`, or `templates: [{src,dest}]`; `vars` |
 | `config-patch` | `file`, `format`, `operations: [{path, value, delete}]`; YAML keeps comments and order (`yaml.Node`), JSON keeps formatting (`sjson`), TOML (`go-toml/v2`, comments are lost). Paths like `a.b[0].c`, `\.` for a literal dot |
-| `ssh` | below |
-| `winrm` | below |
 | `kube-apply` | `kubeconfig`, `manifests` (files or HTTPS URLs, multi-document), `namespace`, `server_side` (true), `field_manager` (`appdeploy`) |
 | `kube-exec` | `kubeconfig`, `pod` or `label_selector`, `namespace`, `container`, `command`, `stdin` |
 | `kube-logs` | `kubeconfig`, `pod` or `label_selector`, `namespace`, `container`, `tail_lines`, `since_seconds`, `previous`, `timestamps`, `fail_on_patterns` |
@@ -250,13 +251,7 @@ Unknown actions and unknown `with` fields are errors, found before the first ste
 
 `kubeconfig` is a path or inline YAML.
 
-**`ssh`:** `hosts` (list or comma string), `command`, `user` (root), `key` (a path, or PEM content detected by `-----BEGIN` and kept in memory), `password`, `push_key` (true, or a key path), `parallel` (true), `timeout` (60s, connect), `upload` (`src`, `dest`, `mode`; SFTP, file or directory), `strict_host_key` (**default true**), `known_hosts`, `become`.
-
-**`winrm`:** `github.com/masterzen/winrm`. `smnsjas/go-psrp` v0.2.0 did not build against `go-psrpcore` in March 2026, so do not add it; note that in `go.mod`. `hosts`, `command`, `user`, `password`, `auth` (`basic`, `ntlm`, `kerberos`), `protocol` (**default https**), `port` (5985/5986), `timeout`, `ca_file`, `parallel` (true), `use_cmd`, `fail_on_stderr`, `fail_on_ps_errors` (true: non-zero exit fails), `upload` (`src`, `dest`, `chunk_kb` 8, base64 chunks), `realm`, `krb5_conf`, `spn`, `ccache`, `become`. A script over 6,000 bytes is uploaded as a temporary `.ps1`, run and removed. There is no option to skip certificate checks, and `basic` over plain HTTP is refused.
-
-**`become` for `ssh`:** `enabled`, `method` (`sudo` default, `su`, `doas`, `pbrun`), `user` (root), `flags` (`-n` for sudo; dropped when a password is given), `password` (sudo only). No change when the connecting user is already the target. An unknown method is an error, never a run without escalation. Quote with one shell-escape function. The password goes to `sudo -S` over the SSH session's stdin, never into the command line.
-
-**`become` for `winrm`** (a Scheduled Task, so the process has credentials for a second hop): `enabled`, `user` and `password` (default: the connection's), `run_level` (`highest`, `limited`), `timeout` (30m), `task_name`. Write a wrapper script into a per-run directory that only that account and Administrators can read, register and start the task, poll until it ends, read all output streams and the real exit code from files, then delete the task and directory on every path, including cancel. The password must not appear in any process command line, script file or log: `-EncodedCommand` and `schtasks /RP` both put it on one, so send it to the registering script over WinRM stdin. Not with `use_cmd`.
+There is no `ssh` or `winrm` action, and no other action that runs something on another host over a remote shell. A workflow that names one is refused before any step runs.
 
 ### Plan mode
 
@@ -268,4 +263,4 @@ No step executes. The result lists layers, jobs and steps with retries, and for 
 
 ### What this leaves out from the earlier prompts
 
-`remote-appdeploy` (it copies the binary to another host and runs it there, outside any signed job; put an agent on that host and send it a job), notification hooks (the backend has the signed result and notifies), agent-side SOPS/age (moved to `jobctl`), and the CLI commands `run`, `--set`, `--set-file` and `--log-file`. Report these in `v2/REPORT.md`.
+The `ssh` and `winrm` actions (the agent ships no tool for reaching other hosts), `remote-appdeploy` (it copies the binary to another host and runs it there, outside any signed job; put an agent on that host and send it a job), notification hooks (the backend has the signed result and notifies), agent-side SOPS/age (moved to `jobctl`), and the CLI commands `run`, `--set`, `--set-file` and `--log-file`. Report these in `v2/REPORT.md`.

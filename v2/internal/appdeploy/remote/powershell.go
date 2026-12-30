@@ -28,7 +28,7 @@ var (
 )
 
 // cleanCLIXML turns the serialized error stream that PowerShell writes to
-// stderr over WinRM back into text. Other text is returned unchanged.
+// stderr back into text. Other text is returned unchanged.
 func cleanCLIXML(s string) string {
 	if !clixmlHead.MatchString(s) {
 		return s

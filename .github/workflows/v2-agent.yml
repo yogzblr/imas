@@ -116,6 +116,18 @@ jobs:
           python -I scripts/readme.py powershell > "$env:RUNNER_TEMP\readme.ps1"
           pwsh -NoProfile -File "$env:RUNNER_TEMP\readme.ps1"
 
+  # The agent must not ship tools for reaching other hosts.
+  imports:
+    name: No SSH, SFTP or WinRM imports
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: v2/go.sum
+      - run: scripts/imports.sh
+
   licences:
     name: Licences
     runs-on: ubuntu-latest

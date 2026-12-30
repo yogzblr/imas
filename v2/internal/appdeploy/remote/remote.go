@@ -1,19 +1,15 @@
-// Package remote holds the ssh, winrm and windows_shell actions (step 8b).
+// Package remote holds the windows_shell action (step 8b).
 //
-// Each action registers itself from here. All three:
-//   - refuse unknown "with" fields in Check, before the first step runs;
-//   - stop everything they started, locally and on the remote side as far as
-//     the protocol allows, when ctx ends;
-//   - register every credential with env.Mask before use and pass every error
-//     through it;
-//   - have no option that skips certificate or host-key verification, except
-//     the documented ssh "strict_host_key: false".
+// The package once held ssh and winrm actions too. An agent runs on every host,
+// so it ships no tool for reaching another one; scripts/imports.sh keeps the
+// client libraries for that out of this module.
+//
+// The action registers itself from here. It:
+//   - refuses unknown "with" fields in Check, before the first step runs;
+//   - stops what it started when ctx ends;
+//   - passes every error through env.Mask.
 package remote
 
 import "github.com/yogzblr/imas/v2/internal/appdeploy/registry"
 
-func init() {
-	registry.Register("ssh", sshAction{})
-	registry.Register("winrm", winrmAction{})
-	registry.Register("windows_shell", windowsShell{})
-}
+func init() { registry.Register("windows_shell", windowsShell{}) }

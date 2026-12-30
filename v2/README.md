@@ -274,17 +274,19 @@ updater apply -config $root\updater.json -update $root\update.json
 Remove-Item -Recurse -Force $root
 ```
 
-### Remote hosts and Kubernetes
+### Kubernetes
 
-`ssh`, `winrm`, `windows_shell`, `kube-*` and `helm` are `appdeploy` steps and
-need a server to talk to. `examples/D/workflow-remote.yaml` and `examples/E`
-(a bundle) show their use; `-secret` passes keys, passwords and the kubeconfig.
-The commands CI runs against real servers are the end-to-end tests:
+`kube-*` and `helm` are `appdeploy` steps and need a cluster to talk to.
+`examples/E` (a bundle) shows their use; `-secret` passes the kubeconfig. The
+command CI runs against a real cluster is the end-to-end test:
 
 ```bash manual
 IMAS_TEST_KUBECONFIG=$HOME/.kube/config go test -v -run TestIKube ./e2e
-IMAS_TEST_SSH_HOST=... go test -v -run TestIRemoteSSH ./e2e   # see e2e/I_remote_test.go
 ```
+
+`windows_shell` is an `appdeploy` step that runs local PowerShell, on Windows.
+The agent has no `ssh` or `winrm` action: to run something on another host,
+send that host's agent a job.
 
 ## Tests
 

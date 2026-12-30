@@ -25,10 +25,8 @@ Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC, MPL-2.0. MPL-2.0 modules are u
 | github.com/Azure/azure-sdk-for-go/sdk/security/keyvault/azkeys | MIT | linux, windows |
 | github.com/Azure/azure-sdk-for-go/sdk/security/keyvault/internal | MIT | linux, windows |
 | github.com/Azure/go-ansiterm | MIT | windows |
-| github.com/Azure/go-ntlmssp | MIT | linux, windows |
 | github.com/AzureAD/microsoft-authentication-library-for-go/apps | MIT | linux, windows |
 | github.com/BurntSushi/toml | MIT | linux, windows |
-| github.com/ChrisTrenkamp/goxpath | MIT | linux, windows |
 | github.com/GoogleCloudPlatform/opentelemetry-operations-go/detectors/gcp | Apache-2.0 | linux, windows |
 | github.com/GoogleCloudPlatform/opentelemetry-operations-go/exporter/metric | Apache-2.0 | linux, windows |
 | github.com/GoogleCloudPlatform/opentelemetry-operations-go/internal/resourcemapping | Apache-2.0 | linux, windows |
@@ -120,7 +118,6 @@ Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC, MPL-2.0. MPL-2.0 modules are u
 | github.com/gobwas/glob | MIT | linux, windows |
 | github.com/goccy/go-yaml | MIT | linux, windows |
 | github.com/gofrs/flock | BSD-3-Clause | windows |
-| github.com/gofrs/uuid | MIT | linux, windows |
 | github.com/golang-jwt/jwt/v5 | MIT | linux, windows |
 | github.com/golang-sql/civil | Apache-2.0 | linux, windows |
 | github.com/golang-sql/sqlexp | BSD-3-Clause | linux, windows |
@@ -148,7 +145,6 @@ Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC, MPL-2.0. MPL-2.0 modules are u
 | github.com/hashicorp/go-secure-stdlib/parseutil | MPL-2.0 | linux, windows |
 | github.com/hashicorp/go-secure-stdlib/strutil | MPL-2.0 | linux, windows |
 | github.com/hashicorp/go-sockaddr | MPL-2.0 | linux, windows |
-| github.com/hashicorp/go-uuid | MPL-2.0 | linux, windows |
 | github.com/hashicorp/hcl | MPL-2.0 | linux, windows |
 | github.com/hashicorp/logutils | MPL-2.0 | linux, windows |
 | github.com/hashicorp/vault/api | MPL-2.0 | linux, windows |
@@ -162,23 +158,14 @@ Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC, MPL-2.0. MPL-2.0 modules are u
 | github.com/jackc/pgx/v5 | MIT | linux, windows |
 | github.com/jackc/puddle/v2 | MIT | linux, windows |
 | github.com/jbenet/go-context/io | MIT | linux, windows |
-| github.com/jcmturner/aescts/v2 | Apache-2.0 | linux, windows |
-| github.com/jcmturner/dnsutils/v2 | Apache-2.0 | linux, windows |
-| github.com/jcmturner/gofork | BSD-3-Clause | linux, windows |
-| github.com/jcmturner/goidentity/v6 | Apache-2.0 | linux, windows |
-| github.com/jcmturner/gokrb5/v8 | Apache-2.0 | linux, windows |
-| github.com/jcmturner/rpc/v2 | Apache-2.0 | linux, windows |
 | github.com/jmoiron/sqlx | MIT | linux, windows |
 | github.com/json-iterator/go | MIT | linux, windows |
 | github.com/kevinburke/ssh_config | MIT | linux, windows |
-| github.com/kr/fs | BSD-3-Clause | linux, windows |
 | github.com/kylelemons/godebug | Apache-2.0 | linux, windows |
 | github.com/lann/builder | MIT | linux, windows |
 | github.com/lann/ps | MIT | linux, windows |
 | github.com/lib/pq | MIT | linux, windows |
 | github.com/liggitt/tabwriter | BSD-3-Clause | linux, windows |
-| github.com/masterzen/simplexml/dom | Apache-2.0 | linux, windows |
-| github.com/masterzen/winrm | Apache-2.0 | linux, windows |
 | github.com/mattn/go-colorable | MIT | linux, windows |
 | github.com/mattn/go-isatty | MIT | linux, windows |
 | github.com/mattn/go-runewidth | MIT | linux, windows |
@@ -209,7 +196,6 @@ Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC, MPL-2.0. MPL-2.0 modules are u
 | github.com/pjbgf/sha1cd | Apache-2.0 | linux, windows |
 | github.com/pkg/browser | BSD-2-Clause | linux, windows |
 | github.com/pkg/errors | BSD-2-Clause | linux, windows |
-| github.com/pkg/sftp | BSD-2-Clause | linux, windows |
 | github.com/pmezard/go-difflib/difflib | BSD-3-Clause | linux, windows |
 | github.com/prometheus/client_golang/internal/github.com/golang/gddo/httputil | BSD-3-Clause | linux, windows |
 | github.com/prometheus/client_golang/prometheus | Apache-2.0 | linux, windows |
