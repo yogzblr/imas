@@ -646,6 +646,14 @@ owner, Administrators and SYSTEM). The sync `cert_file` and `ca_file` and the
 updater's `ca_file` may be read by others but not written. Both programs refuse
 to load a configuration that breaks this.
 
+Each of these files, and every folder above it (along the path as written and
+where its links lead), must be owned by root or the account the program runs as
+(Windows: Administrators, SYSTEM, TrustedInstaller or that account) and must not
+be writable by anyone else. On Unix a folder with the sticky bit, such as
+`/tmp`, is accepted. On Windows the folder that holds the file may not be added
+to by others, and folders further up may not let others remove or replace what
+is in them. `jobctl init` restricts the folder it writes to.
+
 ## Updates
 
 BUILD.md gives the manifest fields but not its framing. Choices:

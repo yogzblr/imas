@@ -3,6 +3,7 @@ package secfile
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -13,6 +14,7 @@ const (
 	readData    = 0x1
 	writeData   = 0x2 // in a folder: add a file
 	appendData  = 0x4 // in a folder: add a folder
+	deleteChild = 0x40
 	deleteSelf  = 0x10000
 	writeDAC    = 0x40000
 	writeOwner  = 0x80000
@@ -25,6 +27,10 @@ const (
 
 	writeFile = writeData | appendData | deleteSelf | writeDAC | writeOwner | genericW | genericAll
 	readFile  = readData | genericR
+	// The folder that holds the file: nobody else may add to it or change it.
+	writeDir = writeFile | deleteChild
+	// A folder further up: nobody else may replace what is below it.
+	replaceInDir = deleteChild | deleteSelf | writeDAC | writeOwner | genericAll
 )
 
 const trustedInstaller = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
@@ -72,6 +78,9 @@ func inspect(path string, rights uint32) error {
 	if err != nil || owner == nil {
 		return fmt.Errorf("%s: reading its owner: %v", path, err)
 	}
+	if !ok(owner) {
+		return fmt.Errorf("%s is owned by %s, not by Administrators, SYSTEM or the account this runs as", path, owner.String())
+	}
 	acl, _, err := sd.DACL()
 	if err != nil || acl == nil {
 		return fmt.Errorf("%s has no access list: restrict it to Administrators and SYSTEM", path)
@@ -86,7 +95,7 @@ func inspect(path string, rights uint32) error {
 		}
 		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
 		// OWNER RIGHTS speaks of the owner, who was checked above.
-		if ok(sid) || sid.Equals(owner) || sid.String() == "S-1-3-4" {
+		if ok(sid) || sid.String() == "S-1-3-4" {
 			continue
 		}
 		return fmt.Errorf("%s: %s has access to it; restrict it to Administrators and SYSTEM", path, sid.String())
@@ -98,6 +107,17 @@ func checkFile(path string, secret bool) error {
 	rights := uint32(writeFile)
 	if secret {
 		rights |= readFile
+	}
+	return inspect(path, rights)
+}
+
+func checkDir(path string, direct bool) error {
+	rights := uint32(replaceInDir)
+	if direct {
+		rights = writeDir
+	}
+	if filepath.Dir(path) == path {
+		rights &^= deleteSelf // a drive's root cannot be removed
 	}
 	return inspect(path, rights)
 }
