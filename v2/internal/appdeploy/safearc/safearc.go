@@ -16,6 +16,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -65,6 +66,9 @@ func cleanName(name string) (string, error) {
 	for _, part := range strings.Split(name, "/") {
 		if part == ".." {
 			return "", unsafef("name %q leaves the directory", name)
+		}
+		if runtime.GOOS == "windows" && badWindowsName(part) {
+			return "", unsafef("name %q is not a file name on Windows", name)
 		}
 	}
 	c := path.Clean(name)
