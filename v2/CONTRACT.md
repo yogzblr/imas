@@ -145,6 +145,27 @@ Choices made where `BUILD.md` says nothing. Each is the narrower one.
   back to the agent's own rights.
 - **Stopping the child** is by closing its stdin (so output so far comes back),
   then a kill of the whole tree after 10 s.
+- **The whole tree** is killed on timeout, cancel and job end, including
+  processes that called `setsid` or were orphaned. A job cannot leave a daemon
+  behind by forking; hand it to the service manager (`systemctl start`,
+  `systemd-run`, a Windows service or scheduled task).
+  - Linux with a writable cgroup v2: each job's executor runs in its own cgroup
+    below the agent's, killed as one (`Delegate=yes` in the unit). Only a
+    process running as root can move itself out.
+  - Linux without one (cgroup v1 only, a container with a read-only cgroup
+    tree, an agent that is not root and has no delegation): the executor is a
+    child subreaper and kills the tree under it, read from `/proc`. The agent
+    logs this once. Two cases are then not covered: a job that kills its own
+    executor leaves orphans behind, and a `run_as` job cannot be stopped from
+    killing a process it raised to another user.
+  - An `appdeploy` step that times out kills its live tree at once; a process
+    it had already orphaned dies when the job ends. A step that ends normally
+    kills its process group, as before.
+  - Windows: the Job Object, as before.
+  - Other Unix systems (not a release target): the process group only.
+- **The updater is never started by the agent**, so none of this reaches it: it
+  stops and starts the service from outside. A job that starts `updater` itself
+  must hand it to the service manager, or it dies with the job.
 - **Windows `shell`** uses a script epilogue to return the exit code of a
   native command. A native command that failed earlier, followed by a cmdlet
   that succeeded, reports the earlier code.

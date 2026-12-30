@@ -47,7 +47,7 @@ func unit(spec Spec) string {
 	for _, a := range spec.Args {
 		b.WriteString(" " + quote(a))
 	}
-	b.WriteString("\nRestart=on-failure\nRestartSec=5\nKillMode=control-group\nTimeoutStopSec=60\n\n[Install]\nWantedBy=multi-user.target\n")
+	b.WriteString("\nRestart=on-failure\nRestartSec=5\nKillMode=control-group\nDelegate=yes\nTimeoutStopSec=60\n\n[Install]\nWantedBy=multi-user.target\n")
 	return b.String()
 }
 
