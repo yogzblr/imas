@@ -330,6 +330,8 @@ which has the whole file rendered before it is parsed.
   is refused as a likely decimal mistake, and setuid, setgid and sticky are not
   supported. `remove` refuses a filesystem root and the bundle directory.
   `chmod` is an error on Windows. `archive` writes zip and tar.gz.
+- Archives are limited in entries, the directories implied by entry names
+  included, and in unpacked size.
 - `git`: `https` only, `go-git`, no `git` binary and no host git configuration.
   A repository holding a symbolic link that leads out of `dest` is refused and
   removed, and later steps may not write through a link out of `dest`.
