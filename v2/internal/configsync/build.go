@@ -29,7 +29,8 @@ type BuildOptions struct {
 }
 
 // Build signs a shared set and the tenant's own files into a response body.
-// A shared manifest is included only when there are shared files.
+// Both manifests are always included; one with no files says so with a
+// signature.
 func Build(o BuildOptions, shared, own []Source) (Response, error) {
 	if o.Tenant == "" || o.Tenant == SharedTenant || o.Group == "" || len(o.Key) != ed25519.PrivateKeySize {
 		return Response{}, errors.New("configsync: tenant, group and key are required")
@@ -41,9 +42,6 @@ func Build(o BuildOptions, shared, own []Source) (Response, error) {
 		tenant string
 		src    []Source
 	}{{SharedTenant, shared}, {o.Tenant, own}} {
-		if part.tenant == SharedTenant && len(part.src) == 0 {
-			continue
-		}
 		m := Manifest{
 			Tenant: part.tenant, Group: o.Group, Counter: o.Counter, Files: []ManifestFile{},
 			NotAfter: o.NotAfter.UTC().Format(time.RFC3339), KeyID: o.KeyID,

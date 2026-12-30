@@ -47,7 +47,7 @@ Narrower than it says:
 
 Different:
 
-- `manifests` in a sync response carries one or two manifests (the tenant's and
+- `manifests` in a sync response carries exactly two manifests (the tenant's and
   `*`), each signed alone; "the merged manifest list" is their merge.
 - `agent_stats` carries `uptime_s`; `restarts` is always 0 and the rest is left
   out.
@@ -406,14 +406,16 @@ forced one. Each is the narrower option.
 
 - `version`, `counter` are JSON integers. `signature` is base64 (standard, with
   padding), 64 bytes, as in the job envelope. `not_after` is RFC 3339.
-- **`manifests` carries one or two manifests**: one for the agent's own tenant
-  and, if there are shared files, one with `tenant` `"*"`. Each is signed
-  alone, lists only its own tenant's files, and has the agent's group. The
-  agent merges them (a tenant file replaces a shared file of the same
-  collector and name) and hashes the merged list. The text of BUILD.md says
-  "the merged manifest list", which this reads as "the lists of the manifests,
-  merged". A response without a manifest is refused, an empty set included: an
-  empty manifest says "nothing" with a signature.
+- **`manifests` carries exactly two manifests**: one for the agent's own tenant
+  and one with `tenant` `"*"` for the shared files. **Both are in every 200
+  response.** A set with no files is sent as a signed manifest with an empty
+  `files` list, never left out, so a server without the signing key cannot drop
+  a tenant's overrides or the shared files. A response missing either is
+  refused. Each is signed alone, lists only its own tenant's files, and has the
+  agent's group. The agent merges them (a tenant file replaces a shared file of
+  the same collector and name) and hashes the merged list. The text of BUILD.md
+  says "the merged manifest list", which this reads as "the lists of the
+  manifests, merged".
 - A file's `tenant` is the manifest it belongs to. `files` holds every file of
   both manifests, shared ones included, and **exactly** those: a file no
   manifest lists, or a listed file not sent, or one whose version or sha256
