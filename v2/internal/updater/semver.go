@@ -73,15 +73,21 @@ func cmpInt(a, b int) int {
 }
 
 func cmpIdent(a, b string) int {
-	an, aerr := strconv.Atoi(a)
-	bn, berr := strconv.Atoi(b)
-	switch {
-	case aerr == nil && berr == nil:
-		return cmpInt(an, bn)
-	case aerr == nil:
+	// Compared as text, so that a number of any length keeps its order.
+	switch an, bn := isNumber(a), isNumber(b); {
+	case an && bn:
+		a, b = strings.TrimLeft(a, "0"), strings.TrimLeft(b, "0")
+		if c := cmpInt(len(a), len(b)); c != 0 {
+			return c
+		}
+	case an:
 		return -1 // numeric identifiers sort before alphanumeric ones
-	case berr == nil:
+	case bn:
 		return 1
 	}
 	return strings.Compare(a, b)
+}
+
+func isNumber(s string) bool {
+	return s != "" && strings.Trim(s, "0123456789") == ""
 }
