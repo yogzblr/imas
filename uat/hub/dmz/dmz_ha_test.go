@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -316,34 +317,73 @@ func TestCheckRefillCoversEveryEnvoy(t *testing.T) {
 	}
 }
 
-// stubDate is date(1) with a fake clock for check.sh's burst timing (date
-// +%s%3N): each call moves it STUB_CLOCK_STEP_MS on. Anything else goes to
-// the real date.
-const stubDate = `#!/usr/bin/env bash
-if [[ $* == +%s%3N ]]; then
+// stubUptime is cat(1) with a fake /proc/uptime for check.sh's timing: each
+// read moves it STUB_CLOCK_STEP_S on. Anything else goes to the real cat.
+const stubUptime = `#!/usr/bin/env bash
+if [[ $* == /proc/uptime ]]; then
+	n=$("${REAL_CAT:?}" "${STUB_CLOCK:?}" 2>/dev/null || echo 0)
+	echo $((n + 1)) >"$STUB_CLOCK"
+	echo "$((1000 + n * ${STUB_CLOCK_STEP_S:?})).00 0.00"
+	exit 0
+fi
+exec "${REAL_CAT:?}" "$@"
+`
+
+// stubSteppingDate is date(1) on a wall clock that steps an hour back every
+// time it is read, as %s or %s%3N. Anything else goes to the real date.
+const stubSteppingDate = `#!/usr/bin/env bash
+if [[ $* == +%s || $* == +%s%3N ]]; then
 	n=$(cat "${STUB_CLOCK:?}" 2>/dev/null || echo 0)
 	echo $((n + 1)) >"$STUB_CLOCK"
-	echo $((1700000000000 + n * ${STUB_CLOCK_STEP_MS:?}))
+	s=$(($("${REAL_DATE:?}" +%s) - n * 3600))
+	[[ $1 == +%s ]] && echo "$s" || echo "${s}000"
 	exit 0
 fi
 exec "${REAL_DATE:?}" "$@"
 `
 
+// stubTool puts script first on PATH as name, with the real one's path in
+// REAL_<NAME>.
+func stubTool(t *testing.T, name, script string) {
+	t.Helper()
+	real, err := exec.LookPath(name)
+	if err != nil {
+		t.Skipf("%s not on PATH", name)
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("REAL_"+strings.ToUpper(name), real)
+}
+
+// The wall clock of a CI runner stepped back during D9's burst, which printed
+// "burst took 0.-1s". Elapsed times must not come from it: neither the
+// duration, nor the "too slow" limit, nor D11's refill wait.
+func TestCheckWallClockStepsBack(t *testing.T) {
+	stubTool(t, "date", stubSteppingDate)
+	t.Setenv("STUB_CLOCK", filepath.Join(t.TempDir(), "clock"))
+	hosts := []string{"dmz.uat.test", "dmz.uat.imas.internal"}
+
+	start := time.Now()
+	code, out := runCheckN(t, 3, "dmz.uat.test", hosts, nil, "", "--refill-wait", "6")
+	if code != 0 || !regexp.MustCompile(`(?m)^PASS D9 .*burst took [0-9]+\.[0-9]s `).MatchString(out) ||
+		!regexp.MustCompile(`(?m)^PASS D11 .*6 of 6 probes reached farmer ([6-9]|[1-5][0-9])\.[0-9]s after the burst$`).MatchString(out) {
+		t.Errorf("with a wall clock stepping back: exit %d\n%s", code, out)
+	}
+	// A wait computed from the stepped clock would be hours.
+	if took := time.Since(start); took > 2*time.Minute {
+		t.Errorf("check.sh took %s with --refill-wait 6", took)
+	}
+}
+
 // A burst slower than the fill interval cannot show the limit: D9 says so
 // rather than report a missing limit, and a burst that did see a 429 still
 // passes with its duration.
 func TestCheckSlowBurstIsNotAMissingLimit(t *testing.T) {
-	realDate, err := exec.LookPath("date")
-	if err != nil {
-		t.Skip("date not on PATH")
-	}
-	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "date"), []byte(stubDate), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("REAL_DATE", realDate)
-	t.Setenv("STUB_CLOCK_STEP_MS", "45000")
+	stubTool(t, "cat", stubUptime)
+	t.Setenv("STUB_CLOCK_STEP_S", "45")
 	hosts := []string{"dmz.uat.test", "dmz.uat.imas.internal"}
 
 	t.Setenv("STUB_CLOCK", filepath.Join(t.TempDir(), "clock"))
