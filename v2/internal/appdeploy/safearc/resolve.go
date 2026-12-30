@@ -85,6 +85,28 @@ func Within(dir, p string) bool {
 	return strings.HasPrefix(p, dir)
 }
 
+// CheckLinks refuses a directory that holds a link leading out of it, followed
+// on disk as it is.
+func CheckLinks(dir string) error {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	real, err := Resolve(abs)
+	if err != nil {
+		return err
+	}
+	out, err := escapingLinks(real)
+	if err != nil {
+		return err
+	}
+	for p := range out {
+		rel, _ := filepath.Rel(real, p)
+		return unsafef("link %q leads out of the directory", filepath.ToSlash(rel))
+	}
+	return nil
+}
+
 // escapingLinks lists the links under dir (a resolved path) that lead out of
 // it, or that cannot be resolved.
 func escapingLinks(dir string) (map[string]bool, error) {

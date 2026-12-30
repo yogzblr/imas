@@ -40,6 +40,9 @@ func (g *procGroup) attach(cmd *exec.Cmd) error {
 	return nil
 }
 
+// killRunning is kill: the Job Object holds every process the child started.
+func (g *procGroup) killRunning() { g.kill() }
+
 func (g *procGroup) kill() {
 	if g.job != 0 {
 		_ = windows.TerminateJobObject(g.job, 1)

@@ -133,9 +133,6 @@ func firstLine(err error) string {
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
 		s = s[:i]
 	}
-	if len(s) > 300 {
-		s = s[:300]
-	}
 	return s
 }
 
@@ -229,6 +226,46 @@ func indexTagEnd(s string, from int, closer string) int {
 // HasDelimiters reports whether s holds an opening delimiter.
 func (r *Renderer) HasDelimiters(s string) bool { return r.hasTags(s) }
 
+// posixQuote makes s one word of a POSIX shell, taken as it is.
+func posixQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// powerShellQuote makes s a PowerShell verbatim string. PowerShell ends one at
+// a typographic single quote as well, so those are doubled too.
+func powerShellQuote(s string) string {
+	var b strings.Builder
+	b.WriteByte('\'')
+	for _, r := range s {
+		switch r {
+		case '\'', '\u2018', '\u2019', '\u201a', '\u201b':
+			b.WriteRune(r)
+		}
+		b.WriteRune(r)
+	}
+	b.WriteByte('\'')
+	return b.String()
+}
+
+// PowerShell returns a renderer for text that PowerShell will read: quote and
+// squote quote for it.
+func (r *Renderer) PowerShell() (*Renderer, error) {
+	filters := exec.NewFilterSet(map[string]exec.FilterFunction{})
+	filters.Update(r.env.Filters)
+	ps, ok := filters.Get("psquote")
+	if !ok {
+		return nil, errors.New("template engine has no psquote")
+	}
+	for _, name := range []string{"quote", "squote"} {
+		if err := filters.Replace(name, ps); err != nil {
+			return nil, err
+		}
+	}
+	env := *r.env
+	env.Filters = filters
+	c := *r
+	c.env = &env
+	return &c, nil
+}
+
 func agentFilters(readFile func(string) ([]byte, error)) map[string]exec.FilterFunction {
 	str := func(f func(string) (string, error)) exec.FilterFunction {
 		return func(e *exec.Evaluator, in *exec.Value, p *exec.VarArgs) *exec.Value {
@@ -284,9 +321,14 @@ func agentFilters(readFile func(string) ([]byte, error)) map[string]exec.FilterF
 		"sha256": str(hexSum(func(b []byte) []byte { s := sha256.Sum256(b); return s[:] })),
 		"sha512": str(hexSum(func(b []byte) []byte { s := sha512.Sum512(b); return s[:] })),
 		"quote": str(func(s string) (string, error) {
+			// Inside double quotes a shell still runs $(...) and `...`.
+			if strings.ContainsAny(s, "$`") {
+				return posixQuote(s), nil
+			}
 			return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`, nil
 		}),
-		"squote":         str(func(s string) (string, error) { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'", nil }),
+		"squote":         str(func(s string) (string, error) { return posixQuote(s), nil }),
+		"psquote":        str(func(s string) (string, error) { return powerShellQuote(s), nil }),
 		"trim":           str(func(s string) (string, error) { return strings.TrimSpace(s), nil }),
 		"to_json":        dump("to_json", func(v any) ([]byte, error) { return json.Marshal(v) }),
 		"to_json_pretty": dump("to_json_pretty", func(v any) ([]byte, error) { return json.MarshalIndent(v, "", "  ") }),

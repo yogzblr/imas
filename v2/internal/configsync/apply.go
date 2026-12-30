@@ -44,20 +44,54 @@ func sameDir(dir string, files []SetFile) bool {
 	return true
 }
 
-func writeSet(dir string, files []SetFile) error {
+// writeSet makes dir hold the files. The permissions and, on Unix, the owner
+// are taken from like, the directory it is about to replace: its own, and each
+// file's of the same name. A new file gets the read and write bits of like.
+func writeSet(dir string, files []SetFile, like string) error {
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return err
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return err
+	}
+	dirMode := os.FileMode(0o755)
+	live, err := os.Stat(like)
+	if err == nil {
+		dirMode = live.Mode().Perm()
+		keepOwner(dir, live)
 	}
 	for _, f := range files {
 		// Names are checked by ValidName: no separators, never "." or "..".
-		if err := os.WriteFile(filepath.Join(dir, f.Name), f.Content, 0o644); err != nil {
+		path, mode, owner := filepath.Join(dir, f.Name), dirMode&0o666|0o600, live
+		if old, err := os.Lstat(filepath.Join(like, f.Name)); err == nil && old.Mode().IsRegular() {
+			mode, owner = old.Mode().Perm(), old
+		}
+		if err := createFile(path, f.Content); err != nil {
+			return err
+		}
+		keepOwner(path, owner)
+		if err := os.Chmod(path, mode); err != nil {
 			return err
 		}
 	}
-	return nil
+	return os.Chmod(dir, dirMode)
+}
+
+// createFile writes a file that is not there yet; it never writes through a
+// link.
+func createFile(path string, content []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(content)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 func filePaths(dir string, files []SetFile) []string {
@@ -91,7 +125,10 @@ func validate(ctx context.Context, c settings.Collector, stage string, files []S
 			}
 			b.WriteString("@INCLUDE " + p + "\n")
 		}
-		if err := os.WriteFile(main, []byte(b.String()), 0o644); err != nil {
+		if err := os.RemoveAll(main); err != nil {
+			return "", err
+		}
+		if err := createFile(main, []byte(b.String())); err != nil {
 			return "", err
 		}
 		cmd := make(settings.Command, len(step.Command))
@@ -185,7 +222,7 @@ func applyCollector(ctx context.Context, name string, c settings.Collector, file
 	}
 
 	stage, prev := stagingDir(c.ConfigDir), lastGoodDir(c.ConfigDir)
-	if err := writeSet(stage, files); err != nil {
+	if err := writeSet(stage, files, c.ConfigDir); err != nil {
 		os.RemoveAll(stage)
 		return fail(reasonText("write", "", err))
 	}
@@ -196,6 +233,12 @@ func applyCollector(ctx context.Context, name string, c settings.Collector, file
 		}
 	}
 
+	// A .last-good left by an earlier switch goes first: recovery takes one that
+	// it finds beside an "applying" collector to be from this switch.
+	if err := os.RemoveAll(prev); err != nil {
+		os.RemoveAll(stage)
+		return fail(reasonText("switch", "", err))
+	}
 	if err := begin(); err != nil { // records "applying" before the switch
 		os.RemoveAll(stage)
 		return fail(reasonText("state", "", err))
@@ -203,10 +246,6 @@ func applyCollector(ctx context.Context, name string, c settings.Collector, file
 	hadLive := false
 	if _, err := os.Stat(c.ConfigDir); err == nil {
 		hadLive = true
-		if err := os.RemoveAll(prev); err != nil {
-			os.RemoveAll(stage)
-			return fail(reasonText("switch", "", err))
-		}
 		if err := os.Rename(c.ConfigDir, prev); err != nil {
 			os.RemoveAll(stage)
 			return fail(reasonText("switch", "", err))

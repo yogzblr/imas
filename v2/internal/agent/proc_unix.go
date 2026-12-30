@@ -8,12 +8,20 @@ import (
 	"os/exec"
 	"os/user"
 	"strconv"
+	"sync"
 	"syscall"
+
+	"github.com/yogzblr/imas/v2/internal/proctree"
 )
 
-// procGroup is the child's process group. The child leads it, so killing the
-// group kills everything that stayed in it.
-type procGroup struct{ pid int }
+// procGroup is what holds the child's processes: its process group and, where
+// one can be made, a cgroup, which a process that calls setsid stays in.
+type procGroup struct {
+	pid    int
+	cgroup *proctree.Group
+}
+
+var noCgroup sync.Once
 
 func prepare(cmd *exec.Cmd, sw *userSwitch) *procGroup {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -24,15 +32,38 @@ func prepare(cmd *exec.Cmd, sw *userSwitch) *procGroup {
 	return &procGroup{}
 }
 
-func (g *procGroup) attach(cmd *exec.Cmd) error { g.pid = cmd.Process.Pid; return nil }
+func (g *procGroup) attach(cmd *exec.Cmd) error {
+	g.pid = cmd.Process.Pid
+	if !useCgroups {
+		return nil
+	}
+	var err error
+	if g.cgroup, err = proctree.NewGroup(g.pid); err != nil {
+		noCgroup.Do(func() {
+			fmt.Fprintln(os.Stderr, "agent: no cgroup for jobs, processes are followed through /proc instead:", err)
+		})
+	}
+	return nil
+}
 
+// killRunning kills the whole tree of a child that has not been waited for,
+// while its processes can still be found under it.
+func (g *procGroup) killRunning() {
+	if g.pid > 0 {
+		proctree.KillBelow(g.pid)
+	}
+	g.kill()
+}
+
+// kill kills what is left of the group and the cgroup.
 func (g *procGroup) kill() {
 	if g.pid > 0 {
 		_ = syscall.Kill(-g.pid, syscall.SIGKILL)
 	}
+	g.cgroup.Kill()
 }
 
-func (g *procGroup) close() {}
+func (g *procGroup) close() { g.cgroup.Close() }
 
 // resolveUser looks the account up. It returns nil when the job already runs
 // as that account. An account that does not exist is invalid_user; one the

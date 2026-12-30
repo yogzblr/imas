@@ -334,16 +334,16 @@ func runHelm(ctx context.Context, env reg.Env, with map[string]any) (reg.Output,
 		if err != nil {
 			return reg.Output{}, fmt.Errorf("release %s: %s", a.Release, err)
 		}
-		return jsonOut(map[string]any{"release": a.Release, "namespace": ns, "deleted": res != nil})
+		return jsonOut(env, map[string]any{"release": a.Release, "namespace": ns, "deleted": res != nil})
 	case "get-values":
 		v, err := action.NewGetValues(he.cfg).Run(a.Release)
 		if err != nil {
 			return reg.Output{}, fmt.Errorf("release %s: %s", a.Release, err)
 		}
 		maskValues(env, v)
-		return jsonOut(v)
+		return jsonOut(env, v)
 	}
-	ch, err := he.loadChart(ref)
+	ch, err := he.loadChart(ctx, ref)
 	if err != nil {
 		return reg.Output{}, err
 	}
@@ -375,7 +375,7 @@ func runHelm(ctx context.Context, env reg.Env, with map[string]any) (reg.Output,
 		}
 		rel, _ = r.(*release.Release)
 	}
-	return jsonOut(summary(rel))
+	return jsonOut(env, summary(rel))
 }
 
 // helmContext is cancelled by the parent or after limit, until stop is called,
@@ -394,12 +394,12 @@ func helmContext(parent context.Context, limit time.Duration) (context.Context, 
 	}
 }
 
-func jsonOut(v any) (reg.Output, error) {
+func jsonOut(env reg.Env, v any) (reg.Output, error) {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return reg.Output{}, errors.New("result cannot be encoded")
 	}
-	return reg.Output{Stdout: capOutput(string(b))}, nil
+	return reg.Output{Stdout: capOutput(env.Mask, string(b))}, nil
 }
 
 func summary(r *release.Release) map[string]any {
@@ -417,10 +417,18 @@ func summary(r *release.Release) map[string]any {
 }
 
 // loadChart fetches the chart if it is remote, and loads it.
-func (he *helmEnv) loadChart(ref chartRef) (*chart.Chart, error) {
+func (he *helmEnv) loadChart(ctx context.Context, ref chartRef) (*chart.Chart, error) {
 	path := ref.locate
-	if !ref.local {
-		po := action.ChartPathOptions{RepoURL: ref.repoURL, Version: ref.version}
+	switch {
+	case ref.local:
+	case ref.repoURL != "":
+		p, err := fetchRepoChart(ctx, ref, he.settings.RepositoryCache)
+		if err != nil {
+			return nil, fmt.Errorf("chart %s cannot be fetched: %s", sourceName(ref.locate), err)
+		}
+		path = p
+	default: // OCI
+		po := action.ChartPathOptions{Version: ref.version}
 		in := action.NewInstall(he.cfg)
 		in.ChartPathOptions = po
 		in.SetRegistryClient(he.reg)
@@ -482,7 +490,7 @@ func planHelm(ctx context.Context, env reg.Env, with map[string]any) (string, er
 	if err != nil {
 		return "", err
 	}
-	ch, err := he.loadChart(ref)
+	ch, err := he.loadChart(ctx, ref)
 	if err != nil {
 		return "", err
 	}

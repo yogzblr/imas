@@ -76,7 +76,11 @@ func runShell(ctx context.Context, env registry.Env, a shellArgs) (registry.Outp
 	cmd.WaitDelay = 2 * time.Second
 	err := cmd.Run()
 	killTree(cmd) // anything the command left behind
-	res := registry.Output{Stdout: out.buf.String()}
+	stdout := out.buf.String()
+	if out.cut {
+		stdout = env.Mask.TrimCut(stdout)
+	}
+	res := registry.Output{Stdout: stdout}
 	if ctx.Err() != nil {
 		return res, ctx.Err()
 	}
@@ -85,7 +89,13 @@ func runShell(ctx context.Context, env registry.Env, a shellArgs) (registry.Outp
 	case err == nil, errors.Is(err, exec.ErrWaitDelay):
 		return res, nil
 	case errors.As(err, &exit):
-		detail := strings.TrimSpace(errOut.buf.String())
+		// Masked before it is shortened: a secret that was cut would no
+		// longer be found.
+		detail := errOut.buf.String()
+		if errOut.cut {
+			detail = env.Mask.TrimCut(detail)
+		}
+		detail = strings.TrimSpace(env.Mask.String(detail))
 		if len(detail) > 0 {
 			detail = ": " + lastLine(detail)
 		}

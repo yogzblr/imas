@@ -136,7 +136,7 @@ func runResource(ctx context.Context, env registry.Env, with map[string]any) (re
 	if err != nil {
 		return registry.Output{}, errors.New("result cannot be encoded")
 	}
-	return registry.Output{Stdout: capOutput(string(b))}, nil
+	return registry.Output{Stdout: capOutput(env.Mask, string(b))}, nil
 }
 
 // shown is what an object contributes to the step output. A Secret's values

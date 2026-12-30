@@ -86,6 +86,10 @@ func initKeys(args []string, _ io.Writer) error {
 	if err := os.MkdirAll(abs, 0o700); err != nil {
 		return err
 	}
+	// The agent refuses keys in a folder that others can write to.
+	if err := restrictDir(abs); err != nil {
+		return err
+	}
 	for name, data := range map[string][]byte{
 		"ca.crt": pki.caCert, "agent.crt": pki.agentCert, "agent.key": pki.agentKey,
 		"server.crt": pki.serverCert, "server.key": pki.serverKey,

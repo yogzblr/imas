@@ -6,6 +6,8 @@ import (
 	"errors"
 	"os/exec"
 	"syscall"
+
+	"github.com/yogzblr/imas/v2/internal/proctree"
 )
 
 func command(a shellArgs) (*exec.Cmd, error) {
@@ -25,6 +27,15 @@ func prepare(cmd *exec.Cmd) *tree {
 }
 
 func (t *tree) attach(cmd *exec.Cmd) error { t.pid = cmd.Process.Pid; return nil }
+
+// killRunning also kills what left the group, which can only be found while
+// the command is its parent.
+func (t *tree) killRunning() {
+	if t.pid > 0 {
+		proctree.KillBelow(t.pid)
+	}
+	t.kill()
+}
 
 func (t *tree) kill() {
 	if t.pid > 0 {

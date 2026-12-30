@@ -9,10 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 
+	"github.com/yogzblr/imas/v2/internal/secfile"
 	"github.com/yogzblr/imas/v2/internal/settings"
 	"github.com/yogzblr/imas/v2/internal/version"
 )
@@ -46,6 +49,9 @@ type Config struct {
 	// default <state_dir>/health.json.
 	HealthFile  string `json:"health_file,omitempty"`
 	ServiceName string `json:"service_name,omitempty"`
+	// MaxJobValiditySeconds is the longest nbf-to-exp a job may have;
+	// default 86400 (24 hours).
+	MaxJobValiditySeconds int `json:"max_job_validity_seconds,omitempty"`
 
 	// Sync, if absent, turns the sync loop off.
 	Sync       *settings.Sync                `json:"sync,omitempty"`
@@ -57,7 +63,7 @@ var collectorNames = []string{"fluent-bit", "otel-collector", "alloy"}
 // LoadConfig reads the file and refuses one that others can read or write.
 func LoadConfig(path string) (Config, error) {
 	var c Config
-	if err := checkPrivate(path); err != nil {
+	if err := secfile.Private(path); err != nil {
 		return c, err
 	}
 	data, err := os.ReadFile(path)
@@ -81,7 +87,30 @@ func LoadConfig(path string) (Config, error) {
 	if err := c.validate(); err != nil {
 		return c, fmt.Errorf("%s: %w", path, err)
 	}
+	if err := c.checkKeyFiles(); err != nil {
+		return c, fmt.Errorf("%s: %w", path, err)
+	}
 	return c, nil
+}
+
+// checkKeyFiles checks the files the sync loop reads. One that is not there is
+// left to the loop to report.
+func (c *Config) checkKeyFiles() error {
+	if c.Sync == nil {
+		return nil
+	}
+	for _, f := range []struct {
+		path  string
+		check func(string) error
+	}{{c.Sync.KeyFile, secfile.Private}, {c.Sync.CertFile, secfile.Protected}, {c.Sync.CAFile, secfile.Protected}} {
+		if f.path == "" {
+			continue
+		}
+		if err := f.check(f.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
 }
 
 func (c *Config) defaults(base string) {
@@ -116,9 +145,22 @@ func (c *Config) defaults(base string) {
 	}
 }
 
+// defaultMaxValidity bounds how long a signed job stays usable.
+const defaultMaxValidity = 24 * time.Hour
+
+func (c *Config) maxValidity() time.Duration {
+	if c.MaxJobValiditySeconds > 0 {
+		return time.Duration(c.MaxJobValiditySeconds) * time.Second
+	}
+	return defaultMaxValidity
+}
+
 func (c *Config) validate() error {
 	if c.Tenant == "" || c.AgentID == "" || c.StateDir == "" || len(c.SignSeed) != 32 {
 		return errors.New("tenant, agent_id, state_dir and a 32-byte sign_seed are required")
+	}
+	if c.MaxJobValiditySeconds < 0 {
+		return errors.New("max_job_validity_seconds is negative")
 	}
 	for id, k := range c.JobKeys {
 		if len(k) != 32 {

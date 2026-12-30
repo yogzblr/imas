@@ -16,6 +16,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -65,6 +66,9 @@ func cleanName(name string) (string, error) {
 	for _, part := range strings.Split(name, "/") {
 		if part == ".." {
 			return "", unsafef("name %q leaves the directory", name)
+		}
+		if runtime.GOOS == "windows" && badWindowsName(part) {
+			return "", unsafef("name %q is not a file name on Windows", name)
 		}
 	}
 	c := path.Clean(name)
@@ -137,11 +141,15 @@ type extractor struct {
 	files  int
 	bytes  int64
 	seen   map[string]bool
+	// dirs are the directories already counted.
+	dirs map[string]bool
 }
 
-func (x *extractor) count(name string) error {
+// count adds one entry. The directories its name implies count too: each is
+// an inode the archive creates.
+func (x *extractor) count(name string, isDir bool) error {
 	if x.seen == nil {
-		x.seen = map[string]bool{}
+		x.seen, x.dirs = map[string]bool{}, map[string]bool{}
 	}
 	// Names that differ only in case collide on some systems.
 	key := strings.ToLower(name)
@@ -149,7 +157,17 @@ func (x *extractor) count(name string) error {
 		return unsafef("entry %q appears twice", name)
 	}
 	x.seen[key] = true
-	if x.files++; x.files > x.opt.MaxFiles {
+	if !isDir || !x.dirs[key] {
+		x.files++
+	}
+	if isDir {
+		x.dirs[key] = true
+	}
+	for d := path.Dir(key); d != "." && !x.dirs[d] && x.files <= x.opt.MaxFiles; d = path.Dir(d) {
+		x.dirs[d] = true
+		x.files++
+	}
+	if x.files > x.opt.MaxFiles {
 		return unsafef("more than %d entries", x.opt.MaxFiles)
 	}
 	return nil
@@ -174,7 +192,7 @@ func (x *extractor) tar(r io.Reader) error {
 			if name == "." {
 				continue
 			}
-			if err := x.count(name); err != nil {
+			if err := x.count(name, true); err != nil {
 				return err
 			}
 			if err := x.root.MkdirAll(name, 0o755); err != nil {
@@ -184,7 +202,7 @@ func (x *extractor) tar(r io.Reader) error {
 			if name == "." {
 				return unsafef("file named %q", h.Name)
 			}
-			if err := x.count(name); err != nil {
+			if err := x.count(name, false); err != nil {
 				return err
 			}
 			if err := x.file(name, fs.FileMode(h.Mode)&0o111 != 0, tr, h.Size); err != nil {
@@ -194,7 +212,7 @@ func (x *extractor) tar(r io.Reader) error {
 			if !x.opt.InternalSymlinks {
 				return unsafef("link %q", h.Name)
 			}
-			if err := x.count(name); err != nil {
+			if err := x.count(name, false); err != nil {
 				return err
 			}
 			if err := x.symlink(name, h.Linkname); err != nil {
@@ -223,7 +241,7 @@ func (x *extractor) zip(data []byte) error {
 			if name == "." {
 				continue
 			}
-			if err := x.count(name); err != nil {
+			if err := x.count(name, true); err != nil {
 				return err
 			}
 			if err := x.root.MkdirAll(name, 0o755); err != nil {
@@ -242,7 +260,7 @@ func (x *extractor) zip(data []byte) error {
 			if err != nil || len(target) > 4096 {
 				return unsafef("link %q", f.Name)
 			}
-			if err := x.count(name); err != nil {
+			if err := x.count(name, false); err != nil {
 				return err
 			}
 			if err := x.symlink(name, string(target)); err != nil {
@@ -252,7 +270,7 @@ func (x *extractor) zip(data []byte) error {
 			if name == "." {
 				return unsafef("file named %q", f.Name)
 			}
-			if err := x.count(name); err != nil {
+			if err := x.count(name, false); err != nil {
 				return err
 			}
 			rc, err := f.Open()

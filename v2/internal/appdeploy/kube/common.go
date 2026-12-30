@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -21,6 +22,7 @@ import (
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 
 	"github.com/yogzblr/imas/v2/internal/appdeploy/registry"
+	"github.com/yogzblr/imas/v2/internal/secret"
 )
 
 // cluster is one connection to a Kubernetes API server.
@@ -114,6 +116,11 @@ func loadKubeconfig(env registry.Env, kubeconfig string) (*clientcmdapi.Config, 
 		}
 	}
 	for name, c := range raw.Clusters {
+		// Without a scheme, and by default, the client speaks plain HTTP: the
+		// objects applied, Secrets among them, would cross the network in clear.
+		if u, err := url.Parse(c.Server); err != nil || u.Scheme != "https" || u.Host == "" {
+			return nil, fmt.Errorf("kubeconfig cluster %q: server must be an https URL", name)
+		}
 		if c.InsecureSkipTLSVerify {
 			return nil, fmt.Errorf("kubeconfig cluster %q skips TLS verification, which is not allowed", name)
 		}
@@ -219,9 +226,10 @@ func parseDuration(s string, def time.Duration) (time.Duration, error) {
 // maxOutput caps what an action returns as step output.
 const maxOutput = 1 << 20
 
-func capOutput(s string) string {
+// A secret that the cap goes through is removed whole.
+func capOutput(mask *secret.Masker, s string) string {
 	if len(s) > maxOutput {
-		return s[:maxOutput] + "\n[truncated]"
+		return mask.Head(s, maxOutput) + "\n[truncated]"
 	}
 	return s
 }

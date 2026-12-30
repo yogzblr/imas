@@ -235,7 +235,11 @@ func validateDSN(drv, dsn string) (string, error) {
 		_, err = msdsn.Parse(dsn)
 	case MySQL:
 		name = "mysql"
-		_, err = mysql.ParseDSN(dsn)
+		var cfg *mysql.Config
+		if cfg, err = mysql.ParseDSN(dsn); err == nil && cfg.AllowAllFiles {
+			// It lets the server ask for any file the agent can read.
+			return "", errors.New("run_sql: allowAllFiles is not allowed in a DSN")
+		}
 	default:
 		return "", fmt.Errorf("run_sql: unknown driver %q", drv)
 	}

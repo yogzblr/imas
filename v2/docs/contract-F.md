@@ -44,7 +44,8 @@ forced one. Each is the narrower option. Stream I merges these into
   highest file version and its sha256 per `<tenant>/<collector>/<name>`; highest
   manifest counter and a hash of its file list per `<tenant>/<group>`. All of
   it is keyed by tenant, never by agent or group alone. It is updated once a
-  response has passed verification, before it is applied, so a set that fails to
+  response has passed verification (also one that changes no file), before it is
+  applied, so a set that fails to
   apply cannot be replayed at a lower number either.
 - A lower counter or version is refused. An **equal** one is accepted if it
   carries the same file list or content (a re-signed manifest with a later
@@ -52,7 +53,9 @@ forced one. Each is the narrower option. Stream I merges these into
 - A state file that exists but cannot be parsed stops the loop: starting empty
   would forget the highest numbers.
 - `hash` in the request is the hash of the last set that was verified and
-  tried, whether or not it applied. A set that was *refused* does not change
+  tried, whether or not it applied. It is `""` while a set is being applied,
+  and stays so if the agent stops before every collector has had it (waiting
+  for the lock included), so that the server sends the set again. A set that was *refused* does not change
   it, so the server keeps sending it and the agent keeps refusing it at the
   normal poll rate, and reports `failed` with the reason.
 
@@ -79,7 +82,10 @@ forced one. Each is the narrower option. Stream I merges these into
   in, reloaded, health polled once a second. On any failure the last good
   directory is moved back and the collector reloaded again. The `.new` and
   `.last-good` names sit beside `config_dir`, so its parent must be writable.
-  `.last-good` is kept after success.
+  The new directory and its files take the
+  permissions (and on Unix the owner) of those they replace; a new file takes the
+  directory's read and write bits. `.last-good` is kept after success, until the next switch, which removes it
+  before it records `applying`.
 - Files are compared with the live directory (content hashes, not state): a
   collector is reloaded only when its files differ.
 - An empty set for a collector with files: the directory is replaced by an

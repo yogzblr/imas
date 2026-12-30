@@ -102,3 +102,51 @@ func (m *Masker) Error(err error) error {
 	}
 	return errors.New(m.String(err.Error()))
 }
+
+// Output that is cut to a size limit is masked in two steps, so that a secret
+// the cut went through does not survive as a part that no longer matches:
+// TrimCut where the text was cut, then String over the whole, then any further
+// shortening.
+
+// Head is the first max bytes of s, without a part of a secret at the end.
+func (m *Masker) Head(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return m.TrimCut(s[:max])
+}
+
+// TrimCut is for text whose end was cut off. If s ends in the beginning of a
+// secret, that end is replaced by Mask, along with any whole secret that
+// overlaps it. Other secrets are left for String.
+func (m *Masker) TrimCut(s string) string {
+	if m == nil {
+		return Mask
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	cut := len(s)
+	for _, v := range m.values {
+		for p := max(0, len(s)-len(v)+1); p < cut; p++ {
+			if strings.HasPrefix(v, s[p:]) {
+				cut = p
+				break
+			}
+		}
+	}
+	if cut == len(s) {
+		return s
+	}
+	for moved := true; moved; {
+		moved = false
+		for _, v := range m.values {
+			for q := max(0, cut-len(v)+1); q < cut; q++ {
+				if strings.HasPrefix(s[q:], v) {
+					cut, moved = q, true
+					break
+				}
+			}
+		}
+	}
+	return s[:cut] + Mask
+}

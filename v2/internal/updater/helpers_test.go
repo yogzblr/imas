@@ -195,7 +195,8 @@ func newEnv(t *testing.T) *env {
 	copyTo(t, fakeAgent(t, "1.0.0"), cfg.AgentPath)
 	svc := &fakeService{t: t, cfg: cfg, status: service.Running}
 	e := &env{t: t, dir: dir, svc: svc, relPriv: relPriv, encPub: encPriv.PublicKey().Bytes(), repo: cfg.Repository}
-	e.u = &Updater{Cfg: cfg, Svc: svc, HealthTimeout: 3 * time.Second, LockTimeout: 5 * time.Second, SelfTestTimeout: 20 * time.Second}
+	e.u = &Updater{Cfg: cfg, Svc: svc, HealthTimeout: 3 * time.Second, LockTimeout: 5 * time.Second, SelfTestTimeout: 20 * time.Second,
+		StablePeriod: 100 * time.Millisecond}
 	return e
 }
 
