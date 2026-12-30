@@ -27,6 +27,9 @@ func serveCmd(args []string) error {
 	}
 	c, err := agent.LoadConfig(*config)
 	if err != nil {
+		_ = os.WriteFile(*config+".err", []byte(err.Error()), 0o600) // TEMPORARY
+	}
+	if err != nil {
 		return err
 	}
 	log := joblog.New(os.Stderr, "", 0, &secret.Masker{})

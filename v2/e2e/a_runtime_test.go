@@ -333,7 +333,13 @@ func TestACheck10Service(t *testing.T) {
 	ctl := func(verb string) string {
 		out, errOut, err := e.Run(e.Agent, "service", verb, "-config", e.Path("agent.json"))
 		if err != nil {
-			t.Fatalf("service %s: %v: %s%s", verb, err, out, errOut)
+			why, _ := os.ReadFile(e.Path("agent.json") + ".err") // TEMPORARY
+			for _, p := range []string{filepath.Dir(e.Dir), e.Dir, e.Path("agent.json"), e.Path("agent.key")} {
+				acl, _ := exec.Command("icacls", p).CombinedOutput()
+				owner, _ := exec.Command("powershell", "-NoProfile", "-Command", "(Get-Acl -LiteralPath '"+p+"').Owner").CombinedOutput()
+				t.Logf("%s owner %s%s", p, owner, acl)
+			}
+			t.Fatalf("service %s: %v: %s%s: %s", verb, err, out, errOut, why)
 		}
 		return strings.TrimSpace(out)
 	}
