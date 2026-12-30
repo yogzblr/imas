@@ -462,7 +462,9 @@ elif [[ -n $limited ]]; then
 	left_ms=$((burst_end_ms + refill_wait * 1000 - $(now_ms)))
 	if ((left_ms > 0)); then
 		dmz_log "waiting $(ms_secs "$left_ms")s for every Envoy's /v1/enroll bucket to refill"
-		sleep "$(ms_secs "$left_ms")"
+		# To the millisecond: ms_secs cuts to a tenth, which would end the
+		# wait early.
+		sleep "$((left_ms / 1000)).$(printf '%03d' $((left_ms % 1000)))"
 	fi
 	probes=$((2 * envoys))
 	burst "$tmp/refill" "$probes"
