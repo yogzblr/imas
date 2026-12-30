@@ -303,6 +303,10 @@ which has the whole file rendered before it is parsed.
   `taskkill /T` (Windows) when the step ends; the job's Job Object (the runtime's) is
   the backstop. A failing step's error holds the exit status and the last line
   of stderr (at most 300 bytes), masked.
+- Masking comes before cutting, everywhere output is cut. Where a capture was
+  already cut at its source, a secret's partial start at the cut end is replaced
+  with `***`. A step's and the job's error text is at most 2000 bytes, cut after
+  masking.
 - `http`, `run_sql`: the step's `with` is the agent action's arguments and the
   step output is that action's result as JSON. They are the agent's own
   `http` and `run_sql`. Header values and the DSN are added to

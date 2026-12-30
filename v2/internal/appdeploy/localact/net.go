@@ -18,6 +18,9 @@ func init() {
 			env.Mask.Add(v) // a header value is likely a credential
 		}
 		res, err := httpx.Run(ctx, a)
+		if res.Truncated {
+			res.Body = env.Mask.TrimCut(res.Body)
+		}
 		out, jerr := jsonOutput(res)
 		if err != nil {
 			return out, err

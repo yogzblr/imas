@@ -334,14 +334,14 @@ func runHelm(ctx context.Context, env reg.Env, with map[string]any) (reg.Output,
 		if err != nil {
 			return reg.Output{}, fmt.Errorf("release %s: %s", a.Release, err)
 		}
-		return jsonOut(map[string]any{"release": a.Release, "namespace": ns, "deleted": res != nil})
+		return jsonOut(env, map[string]any{"release": a.Release, "namespace": ns, "deleted": res != nil})
 	case "get-values":
 		v, err := action.NewGetValues(he.cfg).Run(a.Release)
 		if err != nil {
 			return reg.Output{}, fmt.Errorf("release %s: %s", a.Release, err)
 		}
 		maskValues(env, v)
-		return jsonOut(v)
+		return jsonOut(env, v)
 	}
 	ch, err := he.loadChart(ref)
 	if err != nil {
@@ -375,7 +375,7 @@ func runHelm(ctx context.Context, env reg.Env, with map[string]any) (reg.Output,
 		}
 		rel, _ = r.(*release.Release)
 	}
-	return jsonOut(summary(rel))
+	return jsonOut(env, summary(rel))
 }
 
 // helmContext is cancelled by the parent or after limit, until stop is called,
@@ -394,12 +394,12 @@ func helmContext(parent context.Context, limit time.Duration) (context.Context, 
 	}
 }
 
-func jsonOut(v any) (reg.Output, error) {
+func jsonOut(env reg.Env, v any) (reg.Output, error) {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return reg.Output{}, errors.New("result cannot be encoded")
 	}
-	return reg.Output{Stdout: capOutput(string(b))}, nil
+	return reg.Output{Stdout: capOutput(env.Mask, string(b))}, nil
 }
 
 func summary(r *release.Release) map[string]any {

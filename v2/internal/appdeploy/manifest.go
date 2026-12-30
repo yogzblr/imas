@@ -389,14 +389,12 @@ func (w *Workflow) Layers() ([][]*Job, error) {
 	return layers, nil
 }
 
-// firstLine keeps an error to one line of at most 300 bytes.
+// firstLine keeps an error to one line. It is shortened only after it has been
+// masked (maxErrText).
 func firstLine(err error) string {
 	s := err.Error()
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
 		s = s[:i]
-	}
-	if len(s) > 300 {
-		s = s[:300]
 	}
 	return s
 }

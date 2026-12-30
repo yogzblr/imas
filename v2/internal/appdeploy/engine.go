@@ -110,7 +110,7 @@ func Execute(ctx context.Context, dir string, o Options) (*Report, error) {
 		}
 	}()
 	if err := e.prepare(); err != nil {
-		return nil, o.Mask.Error(err)
+		return nil, errors.New(clip(o.Mask.String(err.Error())))
 	}
 	if o.Mode == "plan" {
 		return e.plan(ctx)
@@ -376,9 +376,19 @@ func (e *engine) runStep(ctx context.Context, j *Job, s *Step) error {
 	return e.fail(j, s, attempts, took, err)
 }
 
+// maxErrText bounds an error's text. It is applied to masked text only.
+const maxErrText = 2000
+
+func clip(s string) string {
+	if len(s) > maxErrText {
+		return s[:maxErrText] + "..."
+	}
+	return s
+}
+
 // errText forms "<component>: <action>: <detail>" and masks it.
 func (e *engine) errText(s *Step, err error) string {
-	msg := e.o.Mask.String(err.Error())
+	msg := clip(e.o.Mask.String(err.Error()))
 	if strings.HasPrefix(msg, "appdeploy: ") || strings.HasPrefix(msg, s.Uses+": ") {
 		return msg
 	}

@@ -91,3 +91,13 @@ func TestKubeconfigFieldsAreKnown(t *testing.T) {
 		}
 	}
 }
+
+func TestOutputCapCutsNoSecretInHalf(t *testing.T) {
+	const value = "SUPERSECRET-0123456789"
+	m := &secret.Masker{}
+	m.Add(value)
+	got := m.String(capOutput(m, strings.Repeat("x", maxOutput-10)+value))
+	if strings.Contains(got, "SUPE") {
+		t.Errorf("end of the output: %q", got[len(got)-40:])
+	}
+}
