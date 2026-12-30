@@ -107,12 +107,23 @@ jobs:
       - name: Run the README (bash)
         if: runner.os == 'Linux'
         run: |
+          # The agent refuses keys under a folder others can write to, and the
+          # runner image makes /opt one.
+          sudo chmod 755 /opt
           python3 -I scripts/readme.py bash > "$RUNNER_TEMP/readme.sh"
           bash "$RUNNER_TEMP/readme.sh"
       - name: Run the README (PowerShell)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          # The agent refuses keys under a folder others can write to or own.
+          # The runner's work drive is one, so run from a folder that is not.
+          $work = 'C:\imas-ci'
+          New-Item -ItemType Directory $work | Out-Null
+          icacls $work /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' | Out-Null
+          icacls $work /setowner '*S-1-5-32-544' | Out-Null
+          Copy-Item -Recurse . "$work\v2"
+          Set-Location "$work\v2"
           python -I scripts/readme.py powershell > "$env:RUNNER_TEMP\readme.ps1"
           pwsh -NoProfile -File "$env:RUNNER_TEMP\readme.ps1"
 

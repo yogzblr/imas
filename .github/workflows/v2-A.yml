@@ -42,6 +42,17 @@ jobs:
           sudo env "PATH=$PATH" "HOME=$HOME" IMAS_TEST_SERVICE=1 CGO_ENABLED=0 \
             go test -count=1 -v -run 'TestACheck10Service|TestARunAsLinux|TestICheck9' ./e2e
       # The Windows runner's account is an Administrator.
+      # The service runs as SYSTEM and refuses config under a folder another
+      # account can write to, such as the runner's own profile.
+      - name: A temporary folder only Administrators can write (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $tmp = 'C:\imas-ci'
+          New-Item -ItemType Directory $tmp | Out-Null
+          icacls $tmp /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F'
+          icacls $tmp /setowner '*S-1-5-32-544'
+          "TEST_TMP=$tmp" >> $env:GITHUB_ENV
       - name: Windows, as Administrator
         if: runner.os == 'Windows'
-        run: IMAS_TEST_SERVICE=1 CGO_ENABLED=0 go test -count=1 -v -run 'TestACheck10Service|TestICheck9' ./e2e
+        run: TMP="$TEST_TMP" TEMP="$TEST_TMP" IMAS_TEST_SERVICE=1 CGO_ENABLED=0 go test -count=1 -v -run 'TestACheck10Service|TestICheck9' ./e2e

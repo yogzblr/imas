@@ -20,6 +20,11 @@ CI (`scripts/readme.py`), in order, in one shell, on Linux (bash) and on Windows
 `jobctl init` writes private test keys into the directory you name. Do not
 commit them.
 
+The agent and the updater refuse keys and configuration under a folder that
+someone else can write to or owns (`CONTRACT.md`, "Configuration and key
+files"). If your checkout is under one, for example a group-writable folder or a
+Windows data drive that all users may change, copy `v2/` elsewhere first.
+
 ### bash (Linux)
 
 Build and set up:
