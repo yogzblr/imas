@@ -343,7 +343,7 @@ func runHelm(ctx context.Context, env reg.Env, with map[string]any) (reg.Output,
 		maskValues(env, v)
 		return jsonOut(env, v)
 	}
-	ch, err := he.loadChart(ref)
+	ch, err := he.loadChart(ctx, ref)
 	if err != nil {
 		return reg.Output{}, err
 	}
@@ -417,10 +417,18 @@ func summary(r *release.Release) map[string]any {
 }
 
 // loadChart fetches the chart if it is remote, and loads it.
-func (he *helmEnv) loadChart(ref chartRef) (*chart.Chart, error) {
+func (he *helmEnv) loadChart(ctx context.Context, ref chartRef) (*chart.Chart, error) {
 	path := ref.locate
-	if !ref.local {
-		po := action.ChartPathOptions{RepoURL: ref.repoURL, Version: ref.version}
+	switch {
+	case ref.local:
+	case ref.repoURL != "":
+		p, err := fetchRepoChart(ctx, ref, he.settings.RepositoryCache)
+		if err != nil {
+			return nil, fmt.Errorf("chart %s cannot be fetched: %s", sourceName(ref.locate), err)
+		}
+		path = p
+	default: // OCI
+		po := action.ChartPathOptions{Version: ref.version}
 		in := action.NewInstall(he.cfg)
 		in.ChartPathOptions = po
 		in.SetRegistryClient(he.reg)
@@ -482,7 +490,7 @@ func planHelm(ctx context.Context, env reg.Env, with map[string]any) (string, er
 	if err != nil {
 		return "", err
 	}
-	ch, err := he.loadChart(ref)
+	ch, err := he.loadChart(ctx, ref)
 	if err != nil {
 		return "", err
 	}

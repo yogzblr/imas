@@ -443,6 +443,9 @@ change something directly, so the engine lists them in a plan without a diff.
   supported**, since the agent has no repository list.
 - **Remote charts must be pinned**: an exact version (not a range or tag) or an
   `@sha256:` digest, in the spirit of the bundle rule.
+- A repository's index and chart are fetched over `https` only, redirects and
+  the chart's URL in the index included. Where the index gives a digest, the
+  chart must match it. The system roots are used.
 - `install` and `upgrade` are both upgrade-or-install. Merge order: `values_files`
   (in order), `values`, `set` (a map or `name=value` list, as `--set`).
 - `wait` waits for the resources (kstatus watcher); otherwise only for hooks.
