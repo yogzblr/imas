@@ -3,7 +3,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -13,7 +12,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/yogzblr/imas/v2/internal/actions"
 	"github.com/yogzblr/imas/v2/internal/agent"
 	"github.com/yogzblr/imas/v2/internal/joblog"
 	"github.com/yogzblr/imas/v2/internal/secret"
@@ -29,7 +27,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 1 && args[0] == agent.ChildCommand {
-		return child(os.Stdin, os.Stdout)
+		return agent.RunChild(os.Stdin, os.Stdout)
 	}
 	const usage = "usage: agent run -config agent.json -job job.json -result result.json | agent serve -config agent.json | agent service install|uninstall|start|stop|status -config agent.json | agent selftest -config agent.json | agent version"
 	switch {
@@ -105,23 +103,4 @@ func selftest(args []string) error {
 	}
 	fmt.Println("ok")
 	return nil
-}
-
-// child runs one action. The request is the first JSON value on stdin, and
-// stdin stays open: when it ends, the core wants the
-// action stopped, so the context is cancelled and the action answers with what
-// it has. This also stops the action if the core dies.
-func child(in io.Reader, out io.Writer) error {
-	dec := json.NewDecoder(in)
-	var req actions.Request
-	if err := dec.Decode(&req); err != nil {
-		return err
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go func() {
-		_, _ = io.Copy(io.Discard, io.MultiReader(dec.Buffered(), in))
-		cancel()
-	}()
-	return json.NewEncoder(out).Encode(actions.Run(ctx, req))
 }

@@ -40,6 +40,13 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 // is always either its old content or the whole new content. It returns the
 // SHA-256 of what it wrote.
 func copyFileAtomic(src, dst string, mode os.FileMode) (string, error) {
+	return copyChecked(src, dst, mode, "")
+}
+
+// copyChecked is copyFileAtomic that leaves dst alone unless what it read has
+// the SHA-256 want. The bytes hashed are the bytes written, so a file changed
+// after it was verified cannot be installed.
+func copyChecked(src, dst string, mode os.FileMode, want string) (string, error) {
 	in, err := os.Open(src)
 	if err != nil {
 		return "", err
@@ -64,10 +71,14 @@ func copyFileAtomic(src, dst string, mode os.FileMode) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	sum := hex.EncodeToString(h.Sum(nil))
+	if want != "" && sum != want {
+		return "", fmt.Errorf("%s is not the file that was verified", filepath.Base(src))
+	}
 	if err := rename(out.Name(), dst); err != nil {
 		return "", err
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return sum, nil
 }
 
 func fileSHA256(path string) (string, error) {

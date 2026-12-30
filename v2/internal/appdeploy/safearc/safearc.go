@@ -16,6 +16,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -66,6 +67,9 @@ func cleanName(name string) (string, error) {
 		if part == ".." {
 			return "", unsafef("name %q leaves the directory", name)
 		}
+		if runtime.GOOS == "windows" && badWindowsName(part) {
+			return "", unsafef("name %q is not a file name on Windows", name)
+		}
 	}
 	c := path.Clean(name)
 	if c == "." {
@@ -82,12 +86,33 @@ func Extract(data []byte, format, dest string, opt Options) error {
 	if opt.MaxBytes == 0 {
 		opt.MaxBytes = defaultMaxBytes
 	}
+	abs, err := filepath.Abs(dest)
+	if err != nil {
+		return err
+	}
+	real, err := Resolve(abs)
+	if err != nil {
+		return err
+	}
 	root, err := os.OpenRoot(dest)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	x := &extractor{root: root, opt: opt}
+	x := &extractor{root: root, opt: opt, dest: real}
+	err = x.extract(data, format)
+	// A link is checked when it is made, but a later entry can change where it
+	// leads, so all are checked again once everything is on disk.
+	if err == nil {
+		err = x.verifyLinks()
+	}
+	if err != nil {
+		x.removeLinks()
+	}
+	return err
+}
+
+func (x *extractor) extract(data []byte, format string) error {
 	switch format {
 	case TarGz:
 		zr, err := gzip.NewReader(bytes.NewReader(data))
@@ -105,16 +130,26 @@ func Extract(data []byte, format, dest string, opt Options) error {
 }
 
 type extractor struct {
-	root  *os.Root
-	opt   Options
-	files int
-	bytes int64
-	seen  map[string]bool
+	root *os.Root
+	// dest is where the destination really is.
+	dest string
+	// links are the names of the links made; before holds the links that led
+	// out of dest before the first of them, which are not this archive's.
+	links  []string
+	before map[string]bool
+	opt    Options
+	files  int
+	bytes  int64
+	seen   map[string]bool
+	// dirs are the directories already counted.
+	dirs map[string]bool
 }
 
-func (x *extractor) count(name string) error {
+// count adds one entry. The directories its name implies count too: each is
+// an inode the archive creates.
+func (x *extractor) count(name string, isDir bool) error {
 	if x.seen == nil {
-		x.seen = map[string]bool{}
+		x.seen, x.dirs = map[string]bool{}, map[string]bool{}
 	}
 	// Names that differ only in case collide on some systems.
 	key := strings.ToLower(name)
@@ -122,7 +157,17 @@ func (x *extractor) count(name string) error {
 		return unsafef("entry %q appears twice", name)
 	}
 	x.seen[key] = true
-	if x.files++; x.files > x.opt.MaxFiles {
+	if !isDir || !x.dirs[key] {
+		x.files++
+	}
+	if isDir {
+		x.dirs[key] = true
+	}
+	for d := path.Dir(key); d != "." && !x.dirs[d] && x.files <= x.opt.MaxFiles; d = path.Dir(d) {
+		x.dirs[d] = true
+		x.files++
+	}
+	if x.files > x.opt.MaxFiles {
 		return unsafef("more than %d entries", x.opt.MaxFiles)
 	}
 	return nil
@@ -147,7 +192,7 @@ func (x *extractor) tar(r io.Reader) error {
 			if name == "." {
 				continue
 			}
-			if err := x.count(name); err != nil {
+			if err := x.count(name, true); err != nil {
 				return err
 			}
 			if err := x.root.MkdirAll(name, 0o755); err != nil {
@@ -157,7 +202,7 @@ func (x *extractor) tar(r io.Reader) error {
 			if name == "." {
 				return unsafef("file named %q", h.Name)
 			}
-			if err := x.count(name); err != nil {
+			if err := x.count(name, false); err != nil {
 				return err
 			}
 			if err := x.file(name, fs.FileMode(h.Mode)&0o111 != 0, tr, h.Size); err != nil {
@@ -167,7 +212,7 @@ func (x *extractor) tar(r io.Reader) error {
 			if !x.opt.InternalSymlinks {
 				return unsafef("link %q", h.Name)
 			}
-			if err := x.count(name); err != nil {
+			if err := x.count(name, false); err != nil {
 				return err
 			}
 			if err := x.symlink(name, h.Linkname); err != nil {
@@ -196,7 +241,7 @@ func (x *extractor) zip(data []byte) error {
 			if name == "." {
 				continue
 			}
-			if err := x.count(name); err != nil {
+			if err := x.count(name, true); err != nil {
 				return err
 			}
 			if err := x.root.MkdirAll(name, 0o755); err != nil {
@@ -215,7 +260,7 @@ func (x *extractor) zip(data []byte) error {
 			if err != nil || len(target) > 4096 {
 				return unsafef("link %q", f.Name)
 			}
-			if err := x.count(name); err != nil {
+			if err := x.count(name, false); err != nil {
 				return err
 			}
 			if err := x.symlink(name, string(target)); err != nil {
@@ -225,7 +270,7 @@ func (x *extractor) zip(data []byte) error {
 			if name == "." {
 				return unsafef("file named %q", f.Name)
 			}
-			if err := x.count(name); err != nil {
+			if err := x.count(name, false); err != nil {
 				return err
 			}
 			rc, err := f.Open()
@@ -280,8 +325,9 @@ func (x *extractor) file(name string, exec bool, r io.Reader, declared int64) er
 	return nil
 }
 
-// symlink creates a link only if its target, resolved from the link's own
-// directory, stays inside the destination.
+// symlink creates a link only if its target stays inside the destination, both
+// as written and as the disk resolves it: with "a" a link to ".", the target
+// "a/.." reads as "." but leads to the destination's parent.
 func (x *extractor) symlink(name, target string) error {
 	if target == "" || strings.ContainsAny(target, "\\\x00") || strings.HasPrefix(target, "/") || (len(target) >= 2 && target[1] == ':') {
 		return unsafef("link %q has an absolute or odd target", name)
@@ -295,7 +341,53 @@ func (x *extractor) symlink(name, target string) error {
 			return err
 		}
 	}
-	return x.root.Symlink(filepath.FromSlash(target), name)
+	if x.before == nil {
+		before, err := escapingLinks(x.dest)
+		if err != nil {
+			return err
+		}
+		x.before = before
+	}
+	parent, err := Resolve(filepath.Join(x.dest, filepath.FromSlash(path.Dir(name))))
+	if err != nil {
+		return unsafef("link %q: %v", name, err)
+	}
+	// Not filepath.Join, which would remove ".." before the links are followed.
+	real, err := Resolve(parent + string(filepath.Separator) + filepath.FromSlash(target))
+	if err != nil || !Within(x.dest, real) {
+		return unsafef("link %q leaves the directory", name)
+	}
+	if err := x.root.Symlink(filepath.FromSlash(target), name); err != nil {
+		return err
+	}
+	x.links = append(x.links, name)
+	return nil
+}
+
+// verifyLinks refuses the archive if, with it unpacked, any link under the
+// destination leads out of it that did not do so before.
+func (x *extractor) verifyLinks() error {
+	if len(x.links) == 0 {
+		return nil
+	}
+	now, err := escapingLinks(x.dest)
+	if err != nil {
+		return err
+	}
+	for p := range now {
+		if !x.before[p] {
+			rel, _ := filepath.Rel(x.dest, p)
+			return unsafef("link %q leaves the directory", filepath.ToSlash(rel))
+		}
+	}
+	return nil
+}
+
+// removeLinks takes back the links made, newest first, after a refusal.
+func (x *extractor) removeLinks() {
+	for i := len(x.links) - 1; i >= 0; i-- {
+		_ = x.root.Remove(x.links[i])
+	}
 }
 
 // CheckTree refuses a directory that holds anything but regular files and

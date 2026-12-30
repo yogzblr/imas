@@ -73,7 +73,7 @@ func (windowsShell) Run(ctx context.Context, env registry.Env, with map[string]a
 	// A background process that keeps the pipes open must not hold the step.
 	cmd.WaitDelay = 2 * time.Second
 	err = cmd.Run()
-	res := registry.Output{Stdout: out.String()}
+	res := registry.Output{Stdout: out.text(env.Mask)}
 	var exit *exec.ExitError
 	switch {
 	case ctx.Err() != nil:
@@ -82,7 +82,8 @@ func (windowsShell) Run(ctx context.Context, env registry.Env, with map[string]a
 		return res, nil
 	case errors.As(err, &exit):
 		detail := fmt.Sprintf("command exited with status %d", exit.ExitCode())
-		if t := tail(cleanCLIXML(errOut.String()), 500); t != "" {
+		// Masked before the end is taken, which would cut a secret.
+		if t := tail(env.Mask.String(cleanCLIXML(errOut.text(env.Mask))), 500); t != "" {
 			detail += ": " + t
 		}
 		return res, fail(env, "windows_shell", detail)

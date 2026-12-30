@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"time"
 
 	"github.com/yogzblr/imas/v2/internal/actions"
+	"github.com/yogzblr/imas/v2/internal/proctree"
 )
 
 // ChildCommand is the hidden verb under which the binary runs one action.
@@ -42,6 +44,9 @@ type userSwitch struct {
 	uid, gid   uint32
 	groups     []uint32
 }
+
+// useCgroups is false only in tests of the way without them.
+var useCgroups = true
 
 type switchKey struct{}
 
@@ -94,13 +99,13 @@ func SelfExecutor(ctx context.Context, req actions.Request) (actions.Response, e
 	}
 	// The child is blocked reading stdin, so it has started nothing yet.
 	if err := g.attach(cmd); err != nil {
-		g.kill()
+		g.killRunning()
 		_ = cmd.Wait()
 		return resp, fmt.Errorf("process group: %w", err)
 	}
 	defer g.close()
 	if _, err := stdin.Write(append(in, '\n')); err != nil {
-		g.kill()
+		g.killRunning()
 		_ = cmd.Wait()
 		return resp, err
 	}
@@ -114,7 +119,7 @@ func SelfExecutor(ctx context.Context, req actions.Request) (actions.Response, e
 		select {
 		case err = <-done:
 		case <-time.After(stopGrace):
-			g.kill()
+			g.killRunning()
 			err = <-done
 		}
 	}
@@ -126,4 +131,32 @@ func SelfExecutor(ctx context.Context, req actions.Request) (actions.Response, e
 		return resp, errors.New("child returned no valid response")
 	}
 	return resp, nil
+}
+
+// RunChild is the ChildCommand side of SelfExecutor. The request is the first
+// JSON value on in, and in stays open: when it ends, the core wants the action
+// stopped, so the context is cancelled and the action answers with what it
+// has. This also stops the action if the core dies.
+//
+// Once the action has returned, whatever it started and is still running is
+// killed, also what left its process group (see internal/proctree).
+func RunChild(in io.Reader, out io.Writer) error {
+	// Before anything starts, so that orphans stay below this process.
+	if err := proctree.BecomeSubreaper(); err != nil {
+		fmt.Fprintln(os.Stderr, "agent: cannot collect orphaned processes:", err)
+	}
+	dec := json.NewDecoder(in)
+	var req actions.Request
+	if err := dec.Decode(&req); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		_, _ = io.Copy(io.Discard, io.MultiReader(dec.Buffered(), in))
+		cancel()
+	}()
+	resp := actions.Run(ctx, req)
+	proctree.KillOrphans()
+	return json.NewEncoder(out).Encode(resp)
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -21,6 +22,7 @@ import (
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 
 	"github.com/yogzblr/imas/v2/internal/appdeploy/registry"
+	"github.com/yogzblr/imas/v2/internal/secret"
 )
 
 // cluster is one connection to a Kubernetes API server.
@@ -72,9 +74,11 @@ func isInline(s string) bool {
 // content stays in memory. A relative path starts in the bundle. The
 // credentials in it are registered with the masker.
 //
-// A kubeconfig can name a program to run to get a credential, or skip
-// verification of the server. Neither is allowed: the job's action list says
-// which programs may run, and nothing may turn off TLS checks.
+// A kubeconfig can name a program to run to get a credential, skip
+// verification of the server, or name files on this host to read. None is
+// allowed: the job's action list says which programs may run, nothing may turn
+// off TLS checks, and a token or key read from a host file would be sent to a
+// server the same kubeconfig names. Certificates, keys and tokens are inline.
 func loadKubeconfig(env registry.Env, kubeconfig string) (*clientcmdapi.Config, error) {
 	if strings.TrimSpace(kubeconfig) == "" {
 		return nil, errors.New("kubeconfig is required")
@@ -105,10 +109,23 @@ func loadKubeconfig(env registry.Env, kubeconfig string) (*clientcmdapi.Config, 
 		if a.Exec != nil || a.AuthProvider != nil {
 			return nil, fmt.Errorf("kubeconfig user %q runs a program for its credentials, which is not allowed", name)
 		}
+		for field, file := range map[string]string{"tokenFile": a.TokenFile, "client-certificate": a.ClientCertificate, "client-key": a.ClientKey} {
+			if file != "" {
+				return nil, fmt.Errorf("kubeconfig user %q names a file in %s, which is not allowed: give the value inline", name, field)
+			}
+		}
 	}
 	for name, c := range raw.Clusters {
+		// Without a scheme, and by default, the client speaks plain HTTP: the
+		// objects applied, Secrets among them, would cross the network in clear.
+		if u, err := url.Parse(c.Server); err != nil || u.Scheme != "https" || u.Host == "" {
+			return nil, fmt.Errorf("kubeconfig cluster %q: server must be an https URL", name)
+		}
 		if c.InsecureSkipTLSVerify {
 			return nil, fmt.Errorf("kubeconfig cluster %q skips TLS verification, which is not allowed", name)
+		}
+		if c.CertificateAuthority != "" {
+			return nil, fmt.Errorf("kubeconfig cluster %q names a file in certificate-authority, which is not allowed: give certificate-authority-data", name)
 		}
 		if c.ProxyURL != "" {
 			env.Mask.Add(c.ProxyURL)
@@ -209,9 +226,10 @@ func parseDuration(s string, def time.Duration) (time.Duration, error) {
 // maxOutput caps what an action returns as step output.
 const maxOutput = 1 << 20
 
-func capOutput(s string) string {
+// A secret that the cap goes through is removed whole.
+func capOutput(mask *secret.Masker, s string) string {
 	if len(s) > maxOutput {
-		return s[:maxOutput] + "\n[truncated]"
+		return mask.Head(s, maxOutput) + "\n[truncated]"
 	}
 	return s
 }

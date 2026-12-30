@@ -43,7 +43,7 @@ func (e *engine) planStep(ctx context.Context, s *Step) string {
 	if !ok {
 		return ""
 	}
-	with, err := e.renderWith(s.With)
+	with, err := e.renderWith(s)
 	if err != nil {
 		return "not shown: the step's with needs a value that exists only when the workflow runs"
 	}

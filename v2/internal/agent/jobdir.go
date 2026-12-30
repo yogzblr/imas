@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -9,6 +10,8 @@ import (
 	"runtime"
 	"sync"
 	"time"
+
+	"github.com/yogzblr/imas/v2/internal/lock"
 )
 
 // SweepEvery is how often "agent serve" removes leftover job directories.
@@ -16,7 +19,10 @@ const SweepEvery = 5 * time.Minute
 
 // dirs hands out per-job directories and removes strays.
 type dirs struct {
-	root   string
+	root string
+	// locks holds one lock file per job directory, held while the job runs, so
+	// that another process's sweep leaves the directory alone.
+	locks  string
 	mu     sync.Mutex
 	active map[string]bool
 }
@@ -31,8 +37,10 @@ func (d *dirs) create(jobID string, attempt int) (string, func(), error) {
 	d.mu.Lock()
 	d.active[name] = true // before it exists, so a sweep never takes it
 	d.mu.Unlock()
+	var held *lock.Lock
 	release := func() {
 		_ = removeAll(path)
+		d.unlock(name, held)
 		d.mu.Lock()
 		delete(d.active, name)
 		d.mu.Unlock()
@@ -44,6 +52,11 @@ func (d *dirs) create(jobID string, attempt int) (string, func(), error) {
 		return "", nil, err
 	}
 	if err := os.Chmod(d.root, 0o711); err != nil {
+		release()
+		return "", nil, err
+	}
+	var err error
+	if held, err = d.lock(context.Background(), name); err != nil {
 		release()
 		return "", nil, err
 	}
@@ -70,9 +83,22 @@ func (d *dirs) sweep() error {
 		d.mu.Lock()
 		busy := d.active[e.Name()]
 		d.mu.Unlock()
-		if !busy {
-			errs = append(errs, removeAll(filepath.Join(d.root, e.Name())))
+		if busy {
+			continue
 		}
+		// A cancelled context makes this a single try.
+		once, cancel := context.WithCancel(context.Background())
+		cancel()
+		held, err := d.lock(once, e.Name())
+		if errors.Is(err, context.Canceled) {
+			continue // another process is running this job
+		}
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		errs = append(errs, removeAll(filepath.Join(d.root, e.Name())))
+		d.unlock(e.Name(), held)
 	}
 	return errors.Join(errs...)
 }
@@ -98,4 +124,24 @@ func removeAll(path string) error {
 		time.Sleep(50 * time.Millisecond)
 	}
 	return err
+}
+
+func (d *dirs) lock(ctx context.Context, name string) (*lock.Lock, error) {
+	if d.locks == "" {
+		return nil, nil
+	}
+	if err := os.MkdirAll(d.locks, 0o700); err != nil {
+		return nil, err
+	}
+	return lock.Exclusive(ctx, filepath.Join(d.locks, name))
+}
+
+// unlock releases a job's lock and removes its files.
+func (d *dirs) unlock(name string, l *lock.Lock) {
+	if l == nil {
+		return
+	}
+	_ = l.Unlock()
+	_ = os.Remove(filepath.Join(d.locks, name))
+	_ = os.Remove(filepath.Join(d.locks, name+".gate"))
 }

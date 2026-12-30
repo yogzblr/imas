@@ -81,7 +81,7 @@ func shell(ctx context.Context, req Request) Response {
 	select {
 	case err = <-done:
 	case <-ctx.Done():
-		tree.kill()
+		tree.killRunning()
 		err = <-done
 	}
 	tree.kill() // background processes the command left behind

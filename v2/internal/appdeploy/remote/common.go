@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/yogzblr/imas/v2/internal/appdeploy/registry"
+	"github.com/yogzblr/imas/v2/internal/secret"
 )
 
 // maxOutput bounds what is kept of a command's stdout or stderr.
@@ -18,6 +19,7 @@ const maxOutput = 1 << 20
 type capBuffer struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
+	cut bool
 }
 
 func (c *capBuffer) Write(p []byte) (int, error) {
@@ -25,15 +27,20 @@ func (c *capBuffer) Write(p []byte) (int, error) {
 	defer c.mu.Unlock()
 	if room := maxOutput - c.buf.Len(); len(p) > room {
 		c.buf.Write(p[:max(room, 0)])
+		c.cut = true
 	} else {
 		c.buf.Write(p)
 	}
 	return len(p), nil
 }
 
-func (c *capBuffer) String() string {
+// text is what was kept, without a part of a secret where it was cut.
+func (c *capBuffer) text(mask *secret.Masker) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.cut {
+		return mask.TrimCut(c.buf.String())
+	}
 	return c.buf.String()
 }
 

@@ -64,6 +64,9 @@ func (t *tree) attach(cmd *exec.Cmd) error {
 	return nil
 }
 
+// killRunning is kill: the Job Object holds every process the command started.
+func (t *tree) killRunning() { t.kill() }
+
 func (t *tree) kill() {
 	if t.job != 0 {
 		_ = windows.TerminateJobObject(t.job, 1)

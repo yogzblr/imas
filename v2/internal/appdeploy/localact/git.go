@@ -13,6 +13,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/transport/http"
 
 	"github.com/yogzblr/imas/v2/internal/appdeploy/registry"
+	"github.com/yogzblr/imas/v2/internal/appdeploy/safearc"
 )
 
 type gitAuth struct {
@@ -43,7 +44,7 @@ func runGit(ctx context.Context, env registry.Env, a gitArgs) (registry.Output, 
 	if !a.allowAnyURL && !strings.HasPrefix(a.Repo, "https://") {
 		return registry.Output{}, errors.New("git: repo must be an https URL")
 	}
-	dest, err := abs(env, a.Dest)
+	dest, err := writeTo(env, a.Dest)
 	if err != nil {
 		return registry.Output{}, fmt.Errorf("git: dest: %w", err)
 	}
@@ -128,5 +129,10 @@ func runGit(ctx context.Context, env registry.Env, a gitArgs) (registry.Output, 
 	if err != nil {
 		return fail("no commit checked out")
 	}
+	// The links of a repository are someone else's, like those of an archive.
+	if err := safearc.CheckLinks(dest); err != nil {
+		return fail(err.Error())
+	}
+	env.Trees.Add(dest)
 	return jsonOutput(map[string]any{"commit": head.Hash().String(), "dest": dest})
 }

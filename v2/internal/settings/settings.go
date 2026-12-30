@@ -80,4 +80,7 @@ type Updater struct {
 	LockFile    string `json:"lock_file"`
 	HealthFile  string `json:"health_file"`
 	ServiceName string `json:"service_name"`
+	// StablePeriodSeconds is how long a new agent must stay healthy before an
+	// update is committed; default 300.
+	StablePeriodSeconds int `json:"stable_period_seconds,omitempty"`
 }

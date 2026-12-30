@@ -126,7 +126,7 @@ func runLogs(ctx context.Context, env registry.Env, with map[string]any) (regist
 	if err != nil {
 		return registry.Output{}, fmt.Errorf("pod %s/%s: logs could not be read", ns, pod)
 	}
-	text := capOutput(string(data))
+	text := capOutput(env.Mask, string(data))
 	for _, re := range pats {
 		if re.MatchString(text) {
 			// The matching line is not quoted: it may hold a secret.
@@ -230,7 +230,7 @@ func runExec(ctx context.Context, env registry.Env, with map[string]any) (regist
 	err = execFn(ctx, c, ns, pod, opts, stdin, out, errw)
 	res := registry.Output{Stdout: out.buf.String()}
 	if out.truncated {
-		res.Stdout += "\n[truncated]"
+		res.Stdout = env.Mask.TrimCut(res.Stdout) + "\n[truncated]"
 	}
 	if err != nil {
 		detail := apiMessage(err)
@@ -238,7 +238,11 @@ func runExec(ctx context.Context, env registry.Env, with map[string]any) (regist
 		if errors.As(err, &ce) {
 			detail = fmt.Sprintf("the command exited with status %d", ce.ExitStatus())
 		}
-		if s := strings.TrimSpace(errw.buf.String()); s != "" {
+		stderr := errw.buf.String()
+		if errw.truncated {
+			stderr = env.Mask.TrimCut(stderr)
+		}
+		if s := strings.TrimSpace(env.Mask.String(stderr)); s != "" {
 			detail += ": " + s
 		}
 		return res, fmt.Errorf("pod %s/%s: %s", ns, pod, detail)

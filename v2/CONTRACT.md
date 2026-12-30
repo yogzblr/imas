@@ -14,6 +14,10 @@ it, extends it, or had to choose** because it says nothing. The JSON Schemas in
 | sync request and response | agent and backend | mTLS; files and manifests signed | `BUILD.md`; `internal/configsync/wire.go` |
 | `update.v1` | backend to updater | sealed to the updater; manifest signed by a release key | below; `internal/updater` |
 
+A reader of `job-result.v1` refuses a record that is not exactly its fields: a
+key twice, an unknown key or one in another case, at any depth, or anything after
+the object.
+
 Payload schemas: `schemas/action-{shell,http,run_sql,goss}.json`,
 `schemas/appdeploy.json`, `schemas/cancel.json`.
 
@@ -37,8 +41,10 @@ Narrower than it says:
   `appdeploy`.
 - `helm` does not take `repo/name`; a remote chart needs an exact version or a
   digest.
-- A kubeconfig with an `exec` or `auth-provider` user, or
-  `insecure-skip-tls-verify`, is refused.
+- A kubeconfig with an `exec` or `auth-provider` user,
+  `insecure-skip-tls-verify`, or a field that names a file on the host
+  (`tokenFile`, `client-certificate`, `client-key`, `certificate-authority`) is
+  refused.
 - Some `goss` resource types are refused on Windows.
 - A bundle may hold no link at all.
 - There is no `ssh` or `winrm` action: the agent ships no tool for reaching
@@ -47,7 +53,9 @@ Narrower than it says:
 
 Different:
 
-- `manifests` in a sync response carries one or two manifests (the tenant's and
+- A workflow is read as YAML before templates are rendered into its fields, not
+  rendered as text first (see "Templates").
+- `manifests` in a sync response carries exactly two manifests (the tenant's and
   `*`), each signed alone; "the merged manifest list" is their merge.
 - `agent_stats` carries `uptime_s`; `restarts` is always 0 and the rest is left
   out.
@@ -83,6 +91,7 @@ Choices made where `BUILD.md` says nothing. Each is the narrower one.
 - `http`: `method`, `url`, `headers`, `body`, `timeout_seconds`, `ca_pem`
   (replaces the system roots), `expect_status`, `body_contains`, `extract`
   (name to gjson path).
+- `run_sql`: a MySQL DSN with `allowAllFiles` on is refused.
 - `run_sql`: `driver`, `dsn`, `query`, `params` (scalars only), `max_rows` (at
   most 100000), `max_bytes` (at most 1 MiB).
 - `goss`: `gossfile` (YAML text), `vars` (object).
@@ -130,10 +139,21 @@ Choices made where `BUILD.md` says nothing. Each is the narrower one.
   already taken, is removed from the inbox with a log line and no result.
 - **Result lost.** If the result cannot be written, the inbox file stays; the
   `seen` record refuses a second run.
+- **Sweep.** A job holds a lock under `<state_dir>/joblocks` while its
+  directory exists. A sweep, in this process or another, leaves a locked
+  directory alone.
 - **Cancel.** The cancel waits (up to 30 s) until the target has ended and its
-  directory is gone, then reports `succeeded`. A cancel is refused as not
-  running if job id or attempt differ. A cancel has no allowlist entry and takes
-  no lock.
+  directory is gone, then reports `succeeded`. A target that is still waiting
+  for the lock counts as running: it ends without running, with status
+  `cancelled`. A cancel is refused as not running (`not_running`) if job id or
+  attempt differ from the job in hand. That job id and attempt will then never
+  run: the agent records it, and if the job arrives later (it was waiting behind
+  another one) its result is `cancelled`. A cancel has no allowlist entry and
+  takes no lock.
+- **Expiry.** A job whose `exp - nbf` is more than 24 hours
+  (`max_job_validity_seconds` in `agent.json`) is refused. `nbf` and `exp` are checked when the job is taken, and `exp`
+  again after the wait for the lock. A job that expired while waiting does not
+  run; its result is `failed`.
 - **Agent shutdown** cancels the running job; its result has status `cancelled`
   and the error "agent is stopping".
 - **`run_as`** is a user name resolved with the system's account database. A
@@ -141,6 +161,27 @@ Choices made where `BUILD.md` says nothing. Each is the narrower one.
   back to the agent's own rights.
 - **Stopping the child** is by closing its stdin (so output so far comes back),
   then a kill of the whole tree after 10 s.
+- **The whole tree** is killed on timeout, cancel and job end, including
+  processes that called `setsid` or were orphaned. A job cannot leave a daemon
+  behind by forking; hand it to the service manager (`systemctl start`,
+  `systemd-run`, a Windows service or scheduled task).
+  - Linux with a writable cgroup v2: each job's executor runs in its own cgroup
+    below the agent's, killed as one (`Delegate=yes` in the unit). Only a
+    process running as root can move itself out.
+  - Linux without one (cgroup v1 only, a container with a read-only cgroup
+    tree, an agent that is not root and has no delegation): the executor is a
+    child subreaper and kills the tree under it, read from `/proc`. The agent
+    logs this once. Two cases are then not covered: a job that kills its own
+    executor leaves orphans behind, and a `run_as` job cannot be stopped from
+    killing a process it raised to another user.
+  - An `appdeploy` step that times out kills its live tree at once; a process
+    it had already orphaned dies when the job ends. A step that ends normally
+    kills its process group, as before.
+  - Windows: the Job Object, as before.
+  - Other Unix systems (not a release target): the process group only.
+- **The updater is never started by the agent**, so none of this reaches it: it
+  stops and starts the service from outside. A job that starts `updater` itself
+  must hand it to the service manager, or it dies with the job.
 - **Windows `shell`** uses a script epilogue to return the exit code of a
   native command. A native command that failed earlier, followed by a cmdlet
   that succeeded, reports the earlier code.
@@ -195,6 +236,14 @@ or extends it. Each is the narrower choice.
 - A bundle may not hold a link of any kind. `file unarchive` may extract
   symbolic links whose target stays inside the destination (release archives
   have them); hard links, devices and links that leave are refused in both.
+  "Stays inside" is judged on the disk, following links that are already there
+  (`a -> .` with `b -> a/..` leaves), and every link in the destination is
+  checked again after the last entry. A refused archive's links are removed;
+  files already unpacked stay. A link that led out of the destination before
+  the step is left alone.
+- A later step of the same job that writes by a path into an unarchived
+  destination (`file`, `download`, `template`, `config-patch`, `git`) fails if
+  the path leads out of it through a link. `shell` is not restricted this way.
 - `git`: the commit must be a full hash. The commit is fetched alone when the
   server allows it, otherwise the branches are fetched. The `.git` directory is
   removed and the tree must hold only files and directories.
@@ -217,24 +266,36 @@ or extends it. Each is the narrower choice.
   to disk by the engine. A secret that a step writes into a file (a `template`
   with the secret in it, a `shell` command) is the job's own act.
 
-### Templates (two passes)
+### Templates
 
-The workflow file is rendered once before it is parsed; each step's `with` is
-rendered again just before the step runs, with the outputs so far.
+The workflow file is **read as YAML first**, and templates are then rendered
+into the strings it holds, one string at a time. Rendered text is never read as
+YAML, or as a template, again. So no value, however a template reaches it
+(`params.p`, `params.get(...)`, `params.items()`, a built-up key,
+`| b64decode`), can add a job, a step or a field. This differs from BUILD.md,
+which has the whole file rendered before it is parsed.
 
-- A tag is **kept for the second pass**, not rendered in the first, when it uses
-  `steps`, any secret, or a value that is not plain text (a value with a quote,
-  a colon and a space, `#`, a newline, a brace, a backslash and so on, which is
-  also every Windows path). This is what stops a parameter from adding YAML
-  structure or a template to the workflow. The result is that such values work
-  **inside a step's `with`** and nowhere else: a kept tag in a job name, `needs`,
-  step name, `uses`, `output`, `retry_delay` or `timeout` is an error, and so is
-  a block tag (`{% if %}`, `{% for %}`) that uses one. Plain-text parameters are
-  unrestricted.
-- A value that comes out of the first pass is rendered again in the second.
-  To write the literal text `{{ x }}` into a `with`, set
-  `template_delimiters: alternative` in the manifest, which makes `{< >}`,
-  `{<% %>}` and `{<# #>}` the delimiters and leaves `{{ }}` as text.
+- **The file must be YAML as written.** A value that starts with a template is
+  quoted (`path: "{{ params.dir }}"`). A block tag (`{% if %}`, `{% for %}`)
+  works inside one string; it cannot surround lines of the file, so jobs and
+  steps cannot be made conditional or repeated that way. A `list` parameter
+  cannot be spliced into a list field (`{{ }}` produces text).
+- A step's `with` is rendered just before the step runs, with `params`,
+  `steps`, `manifest_dir` and `env`. A key of a map below a field may be a
+  template; a field's name may not, and two keys that render to the same text
+  fail the step.
+- `name` (workflow, job, step), `retries`, `ignore_errors`, `retry_delay` and
+  `timeout` may be templates of `params`, `manifest_dir` and `env`. They are
+  rendered once before anything runs. **Secrets and `steps` are not available
+  there**, since names are logged and reported.
+- `uses`, `needs` and `output` may not be templates: they say what runs and in
+  which order.
+- A template in a `with` that does not parse, or a block tag that uses `steps`,
+  is found before any step runs.
+- To write the literal text `{{ x }}` into a `with`, use
+  `{% raw %}{{ x }}{% endraw %}`, or set `template_delimiters: alternative` in
+  the manifest, which makes `{< >}`, `{<% %>}` and `{<# #>}` the delimiters and
+  leaves `{{ }}` as text.
 - Undefined values are errors. `include`, `extends`, `import` and `from` do not
   exist, so a template can read no file; `file_content` reads inside the bundle
   only.
@@ -258,6 +319,10 @@ rendered again just before the step runs, with the outputs so far.
   `taskkill /T` (Windows) when the step ends; the job's Job Object (the runtime's) is
   the backstop. A failing step's error holds the exit status and the last line
   of stderr (at most 300 bytes), masked.
+- Masking comes before cutting, everywhere output is cut. Where a capture was
+  already cut at its source, a secret's partial start at the cut end is replaced
+  with `***`. A step's and the job's error text is at most 2000 bytes, cut after
+  masking.
 - `http`, `run_sql`: the step's `with` is the agent action's arguments and the
   step output is that action's result as JSON. They are the agent's own
   `http` and `run_sql`. Header values and the DSN are added to
@@ -273,7 +338,14 @@ rendered again just before the step runs, with the outputs so far.
   is refused as a likely decimal mistake, and setuid, setgid and sticky are not
   supported. `remove` refuses a filesystem root and the bundle directory.
   `chmod` is an error on Windows. `archive` writes zip and tar.gz.
+- On Windows an archive entry whose name is a device (`CON`, `NUL.txt`, ...),
+  holds `:` or another character Windows refuses, or ends in a dot or a space
+  is refused.
+- Archives are limited in entries, the directories implied by entry names
+  included, and in unpacked size.
 - `git`: `https` only, `go-git`, no `git` binary and no host git configuration.
+  A repository holding a symbolic link that leads out of `dest` is refused and
+  removed, and later steps may not write through a link out of `dest`.
   `ref` may be a branch, a tag, a `refs/` name or a full commit hash; `depth`
   defaults to 1. `dest` must be empty or new. The step output is
   `{"commit","dest"}`.
@@ -315,6 +387,13 @@ rule); that is checked for all steps before the first runs.
 
 ## windows_shell
 
+Quoting. A value put into a command must be quoted by a filter. In a step that
+PowerShell reads (`windows_shell`, and `shell` on Windows) `quote` and `squote`
+both make a PowerShell verbatim string. Elsewhere `squote` makes a POSIX single
+quoted word, and `quote` a double quoted one, or a single quoted one if the value
+holds `$` or a backtick. `psquote` always quotes for PowerShell: use it in a
+`.ps1` file rendered by `template`.
+
 The agent has no `ssh` or `winrm` action, even if `allowed_actions` still names
 one: such a step is an unknown action, found before the first step runs.
 
@@ -346,6 +425,12 @@ change something directly, so the engine lists them in a plan without a diff.
 - **Refused:** a user with `exec` or `auth-provider` (they run a program, which
   the action list does not cover) and a cluster with
   `insecure-skip-tls-verify`. There is no way to turn either on.
+- **Refused:** `tokenFile`, `client-certificate`, `client-key` and
+  `certificate-authority`, in a kubeconfig of either form. Only inline data is
+  used (`token`, `client-certificate-data`, `client-key-data`,
+  `certificate-authority-data`). A host kubeconfig that points at certificate
+  files, such as a kubelet's, is refused too.
+- **Refused:** a cluster whose `server` is not an `https://` URL.
 - Tokens, passwords, client keys and inline content are added to the masker
   before anything can fail.
 
@@ -357,8 +442,8 @@ change something directly, so the engine lists them in a plan without a diff.
   `kind`, ...), and its kind must match `kind`. `patch` is a strategic merge
   patch (the kinds are all built in). `get`/`list` of Secrets return the values
   as stored and register them with the masker.
-- `kube-apply`: manifests are bundle-relative files or `https://` URLs (no
-  redirect to http, no TLS skip, 10 MB cap). Namespaces and CRDs apply first.
+- `kube-apply`: manifests are bundle-relative files or `https://` URLs (at
+  most 5 redirects, none to http, no `Referer`; no TLS skip, 10 MB cap). Namespaces and CRDs apply first.
   Server-side apply forces conflicts (the job is the owner); `server_side:
   false` creates or replaces. A namespaced object with another namespace than
   `namespace` is an error.
@@ -380,6 +465,9 @@ change something directly, so the engine lists them in a plan without a diff.
   supported**, since the agent has no repository list.
 - **Remote charts must be pinned**: an exact version (not a range or tag) or an
   `@sha256:` digest, in the spirit of the bundle rule.
+- A repository's index and chart are fetched over `https` only, redirects and
+  the chart's URL in the index included. Where the index gives a digest, the
+  chart must match it. The system roots are used.
 - `install` and `upgrade` are both upgrade-or-install. Merge order: `values_files`
   (in order), `values`, `set` (a map or `name=value` list, as `--set`).
 - `wait` waits for the resources (kstatus watcher); otherwise only for hooks.
@@ -406,14 +494,16 @@ forced one. Each is the narrower option.
 
 - `version`, `counter` are JSON integers. `signature` is base64 (standard, with
   padding), 64 bytes, as in the job envelope. `not_after` is RFC 3339.
-- **`manifests` carries one or two manifests**: one for the agent's own tenant
-  and, if there are shared files, one with `tenant` `"*"`. Each is signed
-  alone, lists only its own tenant's files, and has the agent's group. The
-  agent merges them (a tenant file replaces a shared file of the same
-  collector and name) and hashes the merged list. The text of BUILD.md says
-  "the merged manifest list", which this reads as "the lists of the manifests,
-  merged". A response without a manifest is refused, an empty set included: an
-  empty manifest says "nothing" with a signature.
+- **`manifests` carries exactly two manifests**: one for the agent's own tenant
+  and one with `tenant` `"*"` for the shared files. **Both are in every 200
+  response.** A set with no files is sent as a signed manifest with an empty
+  `files` list, never left out, so a server without the signing key cannot drop
+  a tenant's overrides or the shared files. A response missing either is
+  refused. Each is signed alone, lists only its own tenant's files, and has the
+  agent's group. The agent merges them (a tenant file replaces a shared file of
+  the same collector and name) and hashes the merged list. The text of BUILD.md
+  says "the merged manifest list", which this reads as "the lists of the
+  manifests, merged".
 - A file's `tenant` is the manifest it belongs to. `files` holds every file of
   both manifests, shared ones included, and **exactly** those: a file no
   manifest lists, or a listed file not sent, or one whose version or sha256
@@ -440,7 +530,8 @@ forced one. Each is the narrower option.
   highest file version and its sha256 per `<tenant>/<collector>/<name>`; highest
   manifest counter and a hash of its file list per `<tenant>/<group>`. All of
   it is keyed by tenant, never by agent or group alone. It is updated once a
-  response has passed verification, before it is applied, so a set that fails to
+  response has passed verification (also one that changes no file), before it is
+  applied, so a set that fails to
   apply cannot be replayed at a lower number either.
 - A lower counter or version is refused. An **equal** one is accepted if it
   carries the same file list or content (a re-signed manifest with a later
@@ -448,7 +539,9 @@ forced one. Each is the narrower option.
 - A state file that exists but cannot be parsed stops the loop: starting empty
   would forget the highest numbers.
 - `hash` in the request is the hash of the last set that was verified and
-  tried, whether or not it applied. A set that was *refused* does not change
+  tried, whether or not it applied. It is `""` while a set is being applied,
+  and stays so if the agent stops before every collector has had it (waiting
+  for the lock included), so that the server sends the set again. A set that was *refused* does not change
   it, so the server keeps sending it and the agent keeps refusing it at the
   normal poll rate, and reports `failed` with the reason.
 
@@ -475,7 +568,10 @@ forced one. Each is the narrower option.
   in, reloaded, health polled once a second. On any failure the last good
   directory is moved back and the collector reloaded again. The `.new` and
   `.last-good` names sit beside `config_dir`, so its parent must be writable.
-  `.last-good` is kept after success.
+  The new directory and its files take the
+  permissions (and on Unix the owner) of those they replace; a new file takes the
+  directory's read and write bits. `.last-good` is kept after success, until the next switch, which removes it
+  before it records `applying`.
 - Files are compared with the live directory (content hashes, not state): a
   collector is reloaded only when its files differ.
 - An empty set for a collector with files: the directory is replaced by an
@@ -542,6 +638,22 @@ forced one. Each is the narrower option.
   from BUILD.md); the canonical JSON of a signature is the same `canon` the
   jobs use.
 
+## Configuration and key files
+
+`agent.json`, `updater.json` and the sync `key_file` hold secrets: nobody else
+may read or write them (Unix mode 0600; on Windows no access for anyone but the
+owner, Administrators and SYSTEM). The sync `cert_file` and `ca_file` and the
+updater's `ca_file` may be read by others but not written. Both programs refuse
+to load a configuration that breaks this.
+
+Each of these files, and every folder above it (along the path as written and
+where its links lead), must be owned by root or the account the program runs as
+(Windows: Administrators, SYSTEM, TrustedInstaller or that account) and must not
+be writable by anyone else. On Unix a folder with the sticky bit, such as
+`/tmp`, is accepted. On Windows the folder that holds the file may not be added
+to by others, and folders further up may not let others remove or replace what
+is in them. `jobctl init` restricts the folder it writes to.
+
 ## Updates
 
 BUILD.md gives the manifest fields but not its framing. Choices:
@@ -560,5 +672,22 @@ BUILD.md gives the manifest fields but not its framing. Choices:
   unset build version and sorts below `0.0.0`.
 - No expiry in the manifest: a replay can only install a version that is newer
   than the highest installed, so it repeats the signed intent.
+- A version that was installed and rolled back (it did not start, did not report
+  health or did not stay healthy) is recorded in `<state_dir>/rejected.json` and
+  refused from then on; publish a higher version. An update stopped before the
+  new agent ran, or by the updater being killed, is not recorded.
+- The staged binary is hashed again after the lock wait, and what is copied into
+  place must have the manifest's SHA-256.
 - Health: record version == manifest version and `time` after the start call.
+- Commit: after that first record the updater releases the agent lock and
+  watches the new agent for the stable period (`stable_period_seconds` in
+  `updater.json`, default 300). If the service stops, the agent restarts (another
+  version or PID in the health record) or the newest record is over 45 s old,
+  the previous agent is put back. The update is committed, and the backup
+  deleted, only at the end of the period. An updater interrupted while watching
+  starts the whole period again on `recover`.
+- A rollback that has put the previous file back is finished even if that agent
+  does not report health: the updater reports the failure and removes the
+  journal, so that a later release can be applied. `updater apply` therefore returns
+  after the stable period.
 - The updater does not update itself (component `updater` is refused).

@@ -44,7 +44,7 @@ func runTemplate(ctx context.Context, env registry.Env, a templateArgs) (registr
 		if p.Src == "" || p.Dest == "" {
 			return registry.Output{}, errors.New("template: every template needs src and dest")
 		}
-		dest, err := abs(env, p.Dest)
+		dest, err := writeTo(env, p.Dest)
 		if err != nil {
 			return registry.Output{}, fmt.Errorf("template: dest: %w", err)
 		}
@@ -63,7 +63,7 @@ func runTemplate(ctx context.Context, env registry.Env, a templateArgs) (registr
 		if st, err := os.Stat(dest); err == nil {
 			mode = st.Mode().Perm() // an existing file keeps its mode
 		}
-		if err := writeFileAtomic(dest, []byte(text), mode); err != nil {
+		if err := writeFileAtomic(env, dest, []byte(text), mode); err != nil {
 			return registry.Output{}, fmt.Errorf("template: %w", errPath(err))
 		}
 	}

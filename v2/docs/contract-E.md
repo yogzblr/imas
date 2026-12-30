@@ -17,6 +17,10 @@ change something directly, so the engine lists them in a plan without a diff.
 - **Refused:** a user with `exec` or `auth-provider` (they run a program, which
   the action list does not cover) and a cluster with
   `insecure-skip-tls-verify`. There is no way to turn either on.
+- **Refused:** `tokenFile`, `client-certificate`, `client-key` and
+  `certificate-authority`, in a kubeconfig of either form. Only inline data is
+  used.
+- **Refused:** a cluster whose `server` is not an `https://` URL.
 - Tokens, passwords, client keys and inline content are added to the masker
   before anything can fail.
 
@@ -28,8 +32,8 @@ change something directly, so the engine lists them in a plan without a diff.
   `kind`, ...), and its kind must match `kind`. `patch` is a strategic merge
   patch (the kinds are all built in). `get`/`list` of Secrets return the values
   as stored and register them with the masker.
-- `kube-apply`: manifests are bundle-relative files or `https://` URLs (no
-  redirect to http, no TLS skip, 10 MB cap). Namespaces and CRDs apply first.
+- `kube-apply`: manifests are bundle-relative files or `https://` URLs (at
+  most 5 redirects, none to http, no `Referer`; no TLS skip, 10 MB cap). Namespaces and CRDs apply first.
   Server-side apply forces conflicts (the job is the owner); `server_side:
   false` creates or replaces. A namespaced object with another namespace than
   `namespace` is an error.
@@ -51,6 +55,9 @@ change something directly, so the engine lists them in a plan without a diff.
   supported**, since the agent has no repository list.
 - **Remote charts must be pinned**: an exact version (not a range or tag) or an
   `@sha256:` digest, in the spirit of the bundle rule.
+- A repository's index and chart are fetched over `https` only, redirects and
+  the chart's URL in the index included. Where the index gives a digest, the
+  chart must match it. The system roots are used.
 - `install` and `upgrade` are both upgrade-or-install. Merge order: `values_files`
   (in order), `values`, `set` (a map or `name=value` list, as `--set`).
 - `wait` waits for the resources (kstatus watcher); otherwise only for hooks.
