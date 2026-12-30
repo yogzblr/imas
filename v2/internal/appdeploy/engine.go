@@ -158,7 +158,7 @@ func (e *engine) prepare() (err error) {
 			e.env[k] = v
 		}
 	}
-	e.reg = registry.Env{ManifestDir: e.dir, WorkDir: e.o.WorkDir, Environ: e.o.Environ, Log: e.o.Log, Mask: e.o.Mask}
+	e.reg = registry.Env{ManifestDir: e.dir, WorkDir: e.o.WorkDir, Environ: e.o.Environ, Log: e.o.Log, Mask: e.o.Mask, Trees: &registry.Trees{}}
 	if e.render, err = tmpl.NewRenderer(e.man.Alternative(), e.readBundleFile); err != nil {
 		return err
 	}

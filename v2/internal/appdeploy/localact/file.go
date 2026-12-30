@@ -93,7 +93,7 @@ func runFile(ctx context.Context, env registry.Env, a fileArgs) (registry.Output
 }
 
 func fileMkdir(env registry.Env, a fileArgs) error {
-	p, err := abs(env, a.Path)
+	p, err := writeTo(env, a.Path)
 	if err != nil {
 		return err
 	}
@@ -108,7 +108,7 @@ func fileChmod(env registry.Env, a fileArgs) error {
 	if isWindows() {
 		return errors.New("chmod is not supported on Windows")
 	}
-	p, err := abs(env, a.Path)
+	p, err := writeTo(env, a.Path)
 	if err != nil {
 		return err
 	}
@@ -140,6 +140,11 @@ func fileRemove(env registry.Env, a fileArgs) error {
 		// below one.
 		if filepath.Dir(p) == p || p == filepath.Clean(env.ManifestDir) {
 			return errors.New("refusing to remove a root or the bundle directory")
+		}
+		// Removing a link removes the link itself, so only the way to it
+		// is checked.
+		if err := env.Trees.Check(filepath.Dir(p)); err != nil {
+			return err
 		}
 		resolved[i] = p
 	}
@@ -179,7 +184,7 @@ func fileUnarchive(env registry.Env, a fileArgs) error {
 	if err != nil {
 		return err
 	}
-	dest, err := abs(env, a.Dest)
+	dest, err := writeTo(env, a.Dest)
 	if err != nil {
 		return err
 	}
@@ -193,6 +198,7 @@ func fileUnarchive(env registry.Env, a fileArgs) error {
 	if err := os.MkdirAll(dest, 0o755); err != nil {
 		return err
 	}
+	env.Trees.Add(dest)
 	// Links that stay inside the destination are allowed, since release
 	// archives hold them; hard links and anything that leaves are not.
 	return safearc.Extract(data, format, dest, safearc.Options{InternalSymlinks: true})
@@ -210,7 +216,7 @@ func fileArchive(env registry.Env, a fileArgs) error {
 	if err != nil {
 		return err
 	}
-	dest, err := abs(env, a.Dest)
+	dest, err := writeTo(env, a.Dest)
 	if err != nil {
 		return err
 	}
@@ -224,7 +230,7 @@ func fileArchive(env registry.Env, a fileArgs) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(dest, buf.Bytes(), 0o644)
+	return writeFileAtomic(env, dest, buf.Bytes(), 0o644)
 }
 
 // walkFiles lists the regular files and directories under src, refusing links
@@ -316,7 +322,7 @@ func writeZip(w io.Writer, src string) error {
 }
 
 func fileCopy(ctx context.Context, env registry.Env, a fileArgs) error {
-	dest, err := abs(env, a.Dest)
+	dest, err := writeTo(env, a.Dest)
 	if err != nil {
 		return err
 	}
@@ -337,13 +343,13 @@ func fileCopy(ctx context.Context, env registry.Env, a fileArgs) error {
 			target = filepath.Join(dest, filepath.FromSlash(rel))
 		}
 		if info.IsDir() {
-			return os.MkdirAll(target, 0o755)
+			return mkdirAll(env, target, 0o755)
 		}
 		data, err := os.ReadFile(full)
 		if err != nil {
 			return err
 		}
-		return writeFileAtomic(target, data, info.Mode().Perm())
+		return writeFileAtomic(env, target, data, info.Mode().Perm())
 	})
 }
 
@@ -363,7 +369,7 @@ func copyFromBundle(env registry.Env, rel, dest string) error {
 		if err != nil {
 			return err
 		}
-		return writeFileAtomic(dest, data, info.Mode().Perm())
+		return writeFileAtomic(env, dest, data, info.Mode().Perm())
 	}
 	sub, err := root.OpenRoot(rel)
 	if err != nil {
@@ -376,7 +382,7 @@ func copyFromBundle(env registry.Env, rel, dest string) error {
 		}
 		target := filepath.Join(dest, filepath.FromSlash(p))
 		if d.IsDir() {
-			return os.MkdirAll(target, 0o755)
+			return mkdirAll(env, target, 0o755)
 		}
 		fi, err := d.Info()
 		if err != nil {
@@ -389,6 +395,6 @@ func copyFromBundle(env registry.Env, rel, dest string) error {
 		if err != nil {
 			return err
 		}
-		return writeFileAtomic(target, data, fi.Mode().Perm())
+		return writeFileAtomic(env, target, data, fi.Mode().Perm())
 	})
 }

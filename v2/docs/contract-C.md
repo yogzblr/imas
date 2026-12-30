@@ -12,6 +12,14 @@ or extends it. Each is the narrower choice.
 - A bundle may not hold a link of any kind. `file unarchive` may extract
   symbolic links whose target stays inside the destination (release archives
   have them); hard links, devices and links that leave are refused in both.
+  "Stays inside" is judged on the disk, following links that are already there
+  (`a -> .` with `b -> a/..` leaves), and every link in the destination is
+  checked again after the last entry. A refused archive's links are removed;
+  files already unpacked stay. A link that led out of the destination before
+  the step is left alone.
+- A later step of the same job that writes by a path into an unarchived
+  destination (`file`, `download`, `template`, `config-patch`, `git`) fails if
+  the path leads out of it through a link. `shell` is not restricted this way.
 - `git`: the commit must be a full hash. The commit is fetched alone when the
   server allows it, otherwise the branches are fetched. The `.git` directory is
   removed and the tree must hold only files and directories.

@@ -67,7 +67,7 @@ func runDownload(ctx context.Context, env registry.Env, a downloadArgs) (registr
 	} else {
 		h = sha256.New()
 	}
-	dest, err := abs(env, a.Dest)
+	dest, err := writeTo(env, a.Dest)
 	if err != nil {
 		return registry.Output{}, fmt.Errorf("download: dest: %w", err)
 	}

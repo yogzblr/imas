@@ -138,6 +138,24 @@ func abs(env registry.Env, p string) (string, error) {
 	return filepath.Join(env.ManifestDir, p), nil
 }
 
+// writeTo is abs for a path a step writes to: one inside a tree that was filled
+// from an archive or a repository must not leave it through a link.
+func writeTo(env registry.Env, p string) (string, error) {
+	p, err := abs(env, p)
+	if err != nil {
+		return "", err
+	}
+	return p, env.Trees.Check(p)
+}
+
+// mkdirAll is os.MkdirAll with the check of writeTo.
+func mkdirAll(env registry.Env, p string, mode os.FileMode) error {
+	if err := env.Trees.Check(filepath.Clean(p)); err != nil {
+		return err
+	}
+	return os.MkdirAll(p, mode)
+}
+
 // bundleRoot opens the bundle directory for reads that must stay inside it.
 func readFileFrom(env registry.Env, p string) ([]byte, error) {
 	if filepath.IsAbs(p) {
@@ -153,7 +171,10 @@ func readFileFrom(env registry.Env, p string) ([]byte, error) {
 
 // writeFileAtomic writes next to the target and renames, so a reader never sees
 // half a file, and keeps an existing file's mode unless mode is given.
-func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
+func writeFileAtomic(env registry.Env, path string, data []byte, mode os.FileMode) error {
+	if err := env.Trees.Check(filepath.Clean(path)); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
