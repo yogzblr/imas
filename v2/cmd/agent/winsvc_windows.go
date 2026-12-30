@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"time"
 
 	"golang.org/x/sys/windows/svc"
 )
@@ -31,6 +34,11 @@ func (h handler) Execute(_ []string, req <-chan svc.ChangeRequest, status chan<-
 		select {
 		case err := <-done:
 			if err != nil {
+				// TEMPORARY
+				if f, ferr := os.OpenFile(`C:\Windows\Temp\imas-serve-err.txt`, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); ferr == nil {
+					fmt.Fprintln(f, time.Now().UTC().Format("15:04:05.000"), err)
+					f.Close()
+				}
 				return false, 1
 			}
 			return false, 0

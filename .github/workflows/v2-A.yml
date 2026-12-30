@@ -49,8 +49,10 @@ jobs:
           IMAS_TEST_SERVICE: "1"
           CGO_ENABLED: "0"
         run: |
-          go test -count=30 -failfast -timeout 45m -v -run 'TestICheck9Rollback' ./e2e
+          go test -count=80 -failfast -timeout 45m -v -run 'TestICheck9Rollback' ./e2e
           $failed = $LASTEXITCODE
+          Write-Host "agent startup errors:"
+          Get-Content C:\Windows\Temp\imas-serve-err.txt -ErrorAction SilentlyContinue
           if ($failed) {
             Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Service Control Manager'} -MaxEvents 80 |
               Sort-Object TimeCreated | ForEach-Object { "{0:HH:mm:ss.fff} {1} {2}" -f $_.TimeCreated.ToUniversalTime(), $_.Id, $_.Message }
