@@ -15,21 +15,35 @@ func restrict(path string) error { return setAccess(path, "") }
 // it later.
 func restrictDir(path string) error { return setAccess(path, "OICI") }
 
-// setAccess gives path an access list of its own, and Administrators as its
-// owner where the process may set that, so that a service running as SYSTEM
-// accepts it.
+// setAccess gives path an access list of its own. Run by an administrator, it
+// leaves the files to Administrators and SYSTEM only, and makes Administrators
+// the owner, so that a service running as SYSTEM accepts them. That holds too
+// where new files belong to the user's own account, as under Git Bash.
 func setAccess(path, inherit string) error {
-	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	admins, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
 	if err != nil {
-		return fmt.Errorf("%s: reading its owner: %w", path, err)
+		return err
 	}
-	owner, _, err := sd.Owner()
+	// False without elevation: the group is then for denying only.
+	elevated, err := windows.Token(0).IsMember(admins)
 	if err != nil {
-		return fmt.Errorf("%s: reading its owner: %w", path, err)
+		return fmt.Errorf("%s: reading the process token: %w", path, err)
 	}
 	// P: nothing is inherited from the folder.
 	ace := func(sid string) string { return "(A;" + inherit + ";FA;;;" + sid + ")" }
-	want, err := windows.SecurityDescriptorFromString("D:P" + ace("BA") + ace("SY") + ace(owner.String()))
+	sddl := "D:P" + ace("BA") + ace("SY")
+	if !elevated {
+		sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+		if err != nil {
+			return fmt.Errorf("%s: reading its owner: %w", path, err)
+		}
+		owner, _, err := sd.Owner()
+		if err != nil {
+			return fmt.Errorf("%s: reading its owner: %w", path, err)
+		}
+		sddl += ace(owner.String())
+	}
+	want, err := windows.SecurityDescriptorFromString(sddl)
 	if err != nil {
 		return err
 	}
@@ -42,9 +56,12 @@ func setAccess(path, inherit string) error {
 	if err != nil {
 		return fmt.Errorf("%s: restricting it: %w", path, err)
 	}
-	// Only an elevated process may; otherwise the owner stays.
-	if admins, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid); err == nil {
-		_ = windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION, admins, nil, nil, nil)
+	if !elevated {
+		return nil
+	}
+	err = windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION, admins, nil, nil, nil)
+	if err != nil {
+		return fmt.Errorf("%s: making Administrators its owner: %w", path, err)
 	}
 	return nil
 }

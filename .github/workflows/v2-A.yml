@@ -52,7 +52,13 @@ jobs:
           New-Item -ItemType Directory $tmp | Out-Null
           icacls $tmp /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F'
           icacls $tmp /setowner '*S-1-5-32-544'
-          "TEST_TMP=$tmp" >> $env:GITHUB_ENV
+      # Not Git Bash: what it creates belongs to the runner's own account.
       - name: Windows, as Administrator
         if: runner.os == 'Windows'
-        run: TMP="$TEST_TMP" TEMP="$TEST_TMP" IMAS_TEST_SERVICE=1 CGO_ENABLED=0 go test -count=1 -v -run 'TestACheck10Service|TestICheck9' ./e2e
+        shell: pwsh
+        env:
+          TMP: C:\imas-ci
+          TEMP: C:\imas-ci
+          IMAS_TEST_SERVICE: "1"
+          CGO_ENABLED: "0"
+        run: go test -count=1 -v -run 'TestACheck10Service|TestICheck9' ./e2e
