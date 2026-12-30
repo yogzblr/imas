@@ -37,8 +37,10 @@ Narrower than it says:
   `appdeploy`.
 - `helm` does not take `repo/name`; a remote chart needs an exact version or a
   digest.
-- A kubeconfig with an `exec` or `auth-provider` user, or
-  `insecure-skip-tls-verify`, is refused.
+- A kubeconfig with an `exec` or `auth-provider` user,
+  `insecure-skip-tls-verify`, or a field that names a file on the host
+  (`tokenFile`, `client-certificate`, `client-key`, `certificate-authority`) is
+  refused.
 - Some `goss` resource types are refused on Windows.
 - A bundle may hold no link at all.
 - There is no `ssh` or `winrm` action: the agent ships no tool for reaching
@@ -354,6 +356,11 @@ change something directly, so the engine lists them in a plan without a diff.
 - **Refused:** a user with `exec` or `auth-provider` (they run a program, which
   the action list does not cover) and a cluster with
   `insecure-skip-tls-verify`. There is no way to turn either on.
+- **Refused:** `tokenFile`, `client-certificate`, `client-key` and
+  `certificate-authority`, in a kubeconfig of either form. Only inline data is
+  used (`token`, `client-certificate-data`, `client-key-data`,
+  `certificate-authority-data`). A host kubeconfig that points at certificate
+  files, such as a kubelet's, is refused too.
 - Tokens, passwords, client keys and inline content are added to the masker
   before anything can fail.
 

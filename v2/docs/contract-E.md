@@ -17,6 +17,9 @@ change something directly, so the engine lists them in a plan without a diff.
 - **Refused:** a user with `exec` or `auth-provider` (they run a program, which
   the action list does not cover) and a cluster with
   `insecure-skip-tls-verify`. There is no way to turn either on.
+- **Refused:** `tokenFile`, `client-certificate`, `client-key` and
+  `certificate-authority`, in a kubeconfig of either form. Only inline data is
+  used.
 - Tokens, passwords, client keys and inline content are added to the masker
   before anything can fail.
 
