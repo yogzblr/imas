@@ -44,20 +44,40 @@ func sameDir(dir string, files []SetFile) bool {
 	return true
 }
 
-func writeSet(dir string, files []SetFile) error {
+// writeSet makes dir hold the files. The permissions and, on Unix, the owner
+// are taken from like, the directory it is about to replace: its own, and each
+// file's of the same name. A new file gets the read and write bits of like.
+func writeSet(dir string, files []SetFile, like string) error {
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return err
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return err
+	}
+	dirMode := os.FileMode(0o755)
+	live, err := os.Stat(like)
+	if err == nil {
+		dirMode = live.Mode().Perm()
+		keepOwner(dir, live)
 	}
 	for _, f := range files {
 		// Names are checked by ValidName: no separators, never "." or "..".
-		if err := os.WriteFile(filepath.Join(dir, f.Name), f.Content, 0o644); err != nil {
+		path, mode, owner := filepath.Join(dir, f.Name), dirMode&0o666|0o600, live
+		if old, err := os.Lstat(filepath.Join(like, f.Name)); err == nil && old.Mode().IsRegular() {
+			mode, owner = old.Mode().Perm(), old
+		}
+		if err := createFile(path, f.Content); err != nil {
+			return err
+		}
+		keepOwner(path, owner)
+		if err := os.Chmod(path, mode); err != nil {
 			return err
 		}
 	}
-	return nil
+	return os.Chmod(dir, dirMode)
 }
 
 // createFile writes a file that is not there yet; it never writes through a
@@ -202,7 +222,7 @@ func applyCollector(ctx context.Context, name string, c settings.Collector, file
 	}
 
 	stage, prev := stagingDir(c.ConfigDir), lastGoodDir(c.ConfigDir)
-	if err := writeSet(stage, files); err != nil {
+	if err := writeSet(stage, files, c.ConfigDir); err != nil {
 		os.RemoveAll(stage)
 		return fail(reasonText("write", "", err))
 	}
