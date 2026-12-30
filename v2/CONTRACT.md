@@ -91,6 +91,7 @@ Choices made where `BUILD.md` says nothing. Each is the narrower one.
 - `http`: `method`, `url`, `headers`, `body`, `timeout_seconds`, `ca_pem`
   (replaces the system roots), `expect_status`, `body_contains`, `extract`
   (name to gjson path).
+- `run_sql`: a MySQL DSN with `allowAllFiles` on is refused.
 - `run_sql`: `driver`, `dsn`, `query`, `params` (scalars only), `max_rows` (at
   most 100000), `max_bytes` (at most 1 MiB).
 - `goss`: `gossfile` (YAML text), `vars` (object).
