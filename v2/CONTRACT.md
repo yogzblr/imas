@@ -632,6 +632,10 @@ BUILD.md gives the manifest fields but not its framing. Choices:
   unset build version and sorts below `0.0.0`.
 - No expiry in the manifest: a replay can only install a version that is newer
   than the highest installed, so it repeats the signed intent.
+- A version that was installed and rolled back (it did not start, did not report
+  health or did not stay healthy) is recorded in `<state_dir>/rejected.json` and
+  refused from then on; publish a higher version. An update stopped before the
+  new agent ran, or by the updater being killed, is not recorded.
 - Health: record version == manifest version and `time` after the start call.
 - Commit: after that first record the updater releases the agent lock and
   watches the new agent for the stable period (`stable_period_seconds` in

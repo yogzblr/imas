@@ -185,6 +185,9 @@ func (u *Updater) Apply(ctx context.Context, record []byte) (Result, error) {
 	if err := u.checkVersions(c, from); err != nil {
 		return res, err
 	}
+	if err := u.checkRejected(c.Version); err != nil {
+		return res, err
+	}
 	if cmp, _ := compareVersions(c.Version, from); cmp == 0 {
 		u.Log.Info("update: already current", "version", from)
 		return res, nil
@@ -236,6 +239,14 @@ func (u *Updater) Apply(ctx context.Context, record []byte) (Result, error) {
 		}
 		return res, fmt.Errorf("%w; the previous agent %s is back", cause, from)
 	}
+	// The new agent was tried and is at fault: its version is not taken again.
+	reject := func(cause error) (Result, error) {
+		if err := u.reject(j.To); err != nil {
+			u.Log.Error("update: cannot record the rejected version", "version", j.To, "error", err)
+		}
+		return fail(cause)
+	}
+
 	if err := u.Svc.Stop(dctx, u.Cfg.ServiceName); err != nil {
 		return fail(fmt.Errorf("stop the service: %w", err))
 	}
@@ -252,11 +263,11 @@ func (u *Updater) Apply(ctx context.Context, record []byte) (Result, error) {
 	}
 	since := u.Now()
 	if err := u.Svc.Start(dctx, u.Cfg.ServiceName); err != nil {
-		return fail(fmt.Errorf("start the service: %w", err))
+		return reject(fmt.Errorf("start the service: %w", err))
 	}
 	first, err := u.waitHealthy(dctx, c.Version, since)
 	if err != nil {
-		return fail(fmt.Errorf("the new agent %s: %w", c.Version, err))
+		return reject(fmt.Errorf("the new agent %s: %w", c.Version, err))
 	}
 	j.Phase = phaseWatching
 	if err := u.writeJournal(j); err != nil {
@@ -271,7 +282,7 @@ func (u *Updater) Apply(ctx context.Context, record []byte) (Result, error) {
 		if l := u.quiesce(dctx); l != nil {
 			defer l.Unlock()
 		}
-		return fail(fmt.Errorf("the new agent %s: %w", c.Version, err))
+		return reject(fmt.Errorf("the new agent %s: %w", c.Version, err))
 	}
 	j.Phase = phaseCommitted
 	if err := u.writeJournal(j); err != nil {
@@ -434,6 +445,52 @@ func (u *Updater) quiesce(ctx context.Context) *lock.Lock {
 		return nil
 	}
 	return l
+}
+
+type rejectedFile struct {
+	// Versions were installed and rolled back.
+	Versions []string `json:"versions"`
+}
+
+func (u *Updater) rejected() (rejectedFile, error) {
+	var r rejectedFile
+	data, err := os.ReadFile(u.path("rejected.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return r, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(data, &r)
+	}
+	if err != nil {
+		return r, fmt.Errorf("rejected.json: %w", err)
+	}
+	return r, nil
+}
+
+func (u *Updater) checkRejected(version string) error {
+	r, err := u.rejected()
+	if err != nil {
+		return err
+	}
+	for _, v := range r.Versions {
+		if cmp, err := compareVersions(v, version); err == nil && cmp == 0 {
+			return fmt.Errorf("version %s was rolled back before and is not applied again: publish a higher version", version)
+		}
+	}
+	return nil
+}
+
+func (u *Updater) reject(version string) error {
+	r, err := u.rejected()
+	if err != nil {
+		return err
+	}
+	r.Versions = append(r.Versions, version)
+	data, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(u.path("rejected.json"), data, 0o600)
 }
 
 // waitHealthy waits for a health record of the given version written after
@@ -616,6 +673,9 @@ func (u *Updater) resume(ctx context.Context, ex *lock.Lock, j journal) error {
 	u.Log.Warn("update: the new agent did not stay healthy", "version", j.To, "error", err)
 	if l := u.quiesce(ctx); l != nil {
 		defer l.Unlock()
+	}
+	if rerr := u.reject(j.To); rerr != nil {
+		return rerr
 	}
 	return u.rollback(ctx, j)
 }
