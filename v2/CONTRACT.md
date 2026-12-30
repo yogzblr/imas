@@ -379,6 +379,13 @@ rule); that is checked for all steps before the first runs.
 
 ## windows_shell
 
+Quoting. A value put into a command must be quoted by a filter. In a step that
+PowerShell reads (`windows_shell`, and `shell` on Windows) `quote` and `squote`
+both make a PowerShell verbatim string. Elsewhere `squote` makes a POSIX single
+quoted word, and `quote` a double quoted one, or a single quoted one if the value
+holds `$` or a backtick. `psquote` always quotes for PowerShell: use it in a
+`.ps1` file rendered by `template`.
+
 The agent has no `ssh` or `winrm` action, even if `allowed_actions` still names
 one: such a step is an unknown action, found before the first step runs.
 

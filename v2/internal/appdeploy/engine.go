@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -75,17 +76,19 @@ type Options struct {
 
 // Engine runs one prepared bundle.
 type engine struct {
-	o       Options
-	dir     string
-	man     *Manifest
-	wf      *Workflow
-	name    string
-	layers  [][]*Job
-	render  *tmpl.Renderer
-	params  map[string]any
-	env     map[string]string
-	reg     registry.Env
-	rootDir *os.Root
+	o      Options
+	dir    string
+	man    *Manifest
+	wf     *Workflow
+	name   string
+	layers [][]*Job
+	render *tmpl.Renderer
+	// renderPS renders the strings of a step that PowerShell reads.
+	renderPS *tmpl.Renderer
+	params   map[string]any
+	env      map[string]string
+	reg      registry.Env
+	rootDir  *os.Root
 
 	mu      sync.Mutex
 	steps   map[string]any // outputs as templates see them
@@ -158,6 +161,9 @@ func (e *engine) prepare() (err error) {
 	}
 	e.reg = registry.Env{ManifestDir: e.dir, WorkDir: e.o.WorkDir, Environ: e.o.Environ, Log: e.o.Log, Mask: e.o.Mask, Trees: &registry.Trees{}}
 	if e.render, err = tmpl.NewRenderer(e.man.Alternative(), e.readBundleFile); err != nil {
+		return err
+	}
+	if e.renderPS, err = e.render.PowerShell(); err != nil {
 		return err
 	}
 	data, err := e.rootDir.ReadFile(file)
@@ -320,7 +326,7 @@ func (e *engine) runStep(ctx context.Context, j *Job, s *Step) error {
 	attempts := 0
 	for {
 		attempts++
-		with, rerr := e.renderWith(s.With)
+		with, rerr := e.renderWith(s)
 		if rerr == nil {
 			actx, cancel := ctx, context.CancelFunc(func() {})
 			if s.timeout > 0 {
@@ -430,9 +436,13 @@ func (e *engine) snapshot() map[string]any {
 }
 
 // renderWith renders every string in a step's with, with the outputs so far.
-func (e *engine) renderWith(with map[string]any) (map[string]any, error) {
+func (e *engine) renderWith(s *Step) (map[string]any, error) {
 	ctx := e.context(e.snapshot())
-	v, err := e.renderValue(with, ctx)
+	r := e.render
+	if powerShellStep(s.Uses, runtime.GOOS) {
+		r = e.renderPS
+	}
+	v, err := e.renderValue(r, s.With, ctx)
 	if err != nil {
 		return nil, e.o.Mask.Error(err)
 	}
@@ -440,14 +450,19 @@ func (e *engine) renderWith(with map[string]any) (map[string]any, error) {
 	return m, nil
 }
 
-func (e *engine) renderValue(v any, ctx map[string]any) (any, error) {
+// powerShellStep says whether a step's strings are read by PowerShell.
+func powerShellStep(uses, goos string) bool {
+	return uses == "windows_shell" || (uses == "shell" && goos == "windows")
+}
+
+func (e *engine) renderValue(r *tmpl.Renderer, v any, ctx map[string]any) (any, error) {
 	switch x := v.(type) {
 	case string:
-		return e.render.Render(x, ctx)
+		return r.Render(x, ctx)
 	case map[string]any:
 		out := make(map[string]any, len(x))
 		for k, e2 := range x {
-			key, err := e.render.Render(k, ctx)
+			key, err := r.Render(k, ctx)
 			if err != nil {
 				return nil, err
 			}
@@ -455,21 +470,21 @@ func (e *engine) renderValue(v any, ctx map[string]any) (any, error) {
 			if _, dup := out[key]; dup {
 				return nil, errors.New("appdeploy: two keys of a map in with render to the same text")
 			}
-			r, err := e.renderValue(e2, ctx)
+			rv, err := e.renderValue(r, e2, ctx)
 			if err != nil {
 				return nil, err
 			}
-			out[key] = r
+			out[key] = rv
 		}
 		return out, nil
 	case []any:
 		out := make([]any, len(x))
 		for i, e2 := range x {
-			r, err := e.renderValue(e2, ctx)
+			rv, err := e.renderValue(r, e2, ctx)
 			if err != nil {
 				return nil, err
 			}
-			out[i] = r
+			out[i] = rv
 		}
 		return out, nil
 	}
