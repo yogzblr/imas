@@ -272,6 +272,10 @@ func (r *Runner) execute(ctx context.Context, j envelope.Job, plain []byte, res 
 	if jobCtx.Err() != nil {
 		return cancelled()
 	}
+	// The wait for the lock can be long: the job must still be valid now.
+	if !r.Now().Before(j.Expires) {
+		return fail("the job expired while waiting for the lock")
+	}
 	dir, release, err := r.jobs.create(j.JobID, j.Attempt)
 	if err != nil {
 		return fail("job directory: " + err.Error())

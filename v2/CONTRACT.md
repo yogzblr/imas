@@ -142,6 +142,9 @@ Choices made where `BUILD.md` says nothing. Each is the narrower one.
   run: the agent records it, and if the job arrives later (it was waiting behind
   another one) its result is `cancelled`. A cancel has no allowlist entry and
   takes no lock.
+- **Expiry.** `nbf` and `exp` are checked when the job is taken, and `exp`
+  again after the wait for the lock. A job that expired while waiting does not
+  run; its result is `failed`.
 - **Agent shutdown** cancels the running job; its result has status `cancelled`
   and the error "agent is stopping".
 - **`run_as`** is a user name resolved with the system's account database. A
