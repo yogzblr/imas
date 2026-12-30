@@ -1,12 +1,14 @@
 package kube
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"helm.sh/helm/v4/pkg/action"
 	"helm.sh/helm/v4/pkg/chart/common"
@@ -329,5 +331,31 @@ func TestHelmErrorsDoNotLeakValues(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "leaky-secret-value") {
 		t.Fatalf("the error holds a value: %v", err)
+	}
+}
+
+func TestHelmContextIsNotCancelledAfterStop(t *testing.T) {
+	// Before stop: the parent and the limit both cancel it.
+	parent, cancel := context.WithCancel(context.Background())
+	ctx, stop := helmContext(parent, time.Hour)
+	defer stop()
+	cancel()
+	<-ctx.Done()
+	ctx, stop = helmContext(context.Background(), time.Millisecond)
+	defer stop()
+	<-ctx.Done()
+	if !errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
+		t.Fatalf("cause: %v", context.Cause(ctx))
+	}
+
+	// After stop: neither does.
+	parent, cancel = context.WithCancel(context.Background())
+	ctx, stop = helmContext(parent, 20*time.Millisecond)
+	stop()
+	cancel()
+	select {
+	case <-ctx.Done():
+		t.Fatal("cancelled after stop")
+	case <-time.After(100 * time.Millisecond):
 	}
 }

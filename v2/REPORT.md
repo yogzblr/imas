@@ -77,6 +77,12 @@ arm64 is built and never run.
   users could read, which the agent refuses. It now restricts its key files.
 - **Planning a bundle on a fresh cluster** reported "namespaces not found" for
   every object in a namespace that the bundle creates.
+- **A successful `helm` upgrade could be recorded as failed** (a data race in
+  `TestHelmInstallUpgradeGetValuesDelete`). Helm 4.3.3's upgrade leaves a
+  goroutine that waits for the end of the upgrade or of its context; the action
+  cancelled the context on return, and the goroutine could pick that. The
+  action no longer cancels a context after helm has returned. Reproduced 3
+  times in 12,000 runs under `-race`, none in 12,000 after.
 
 ## Not built
 

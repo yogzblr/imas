@@ -322,8 +322,8 @@ func runHelm(ctx context.Context, env reg.Env, with map[string]any) (reg.Output,
 	if err != nil {
 		return reg.Output{}, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout+30*time.Second)
-	defer cancel()
+	ctx, stop := helmContext(ctx, timeout+30*time.Second)
+	defer stop()
 	switch a.Action {
 	case "delete":
 		un := action.NewUninstall(he.cfg)
@@ -376,6 +376,22 @@ func runHelm(ctx context.Context, env reg.Env, with map[string]any) (reg.Output,
 		rel, _ = r.(*release.Release)
 	}
 	return jsonOut(summary(rel))
+}
+
+// helmContext is cancelled by the parent or after limit, until stop is called,
+// and never afterwards. Helm's upgrade leaves a goroutine that waits for either
+// the end of the upgrade or the end of its context. If both have happened when
+// it first runs, it can pick the context and record the release that has just
+// succeeded as failed. So a context handed to helm is not cancelled once helm
+// has returned.
+func helmContext(parent context.Context, limit time.Duration) (context.Context, func()) {
+	ctx, cancel := context.WithCancelCause(context.WithoutCancel(parent))
+	timer := time.AfterFunc(limit, func() { cancel(context.DeadlineExceeded) })
+	unlink := context.AfterFunc(parent, func() { cancel(context.Cause(parent)) })
+	return ctx, func() {
+		timer.Stop()
+		unlink()
+	}
 }
 
 func jsonOut(v any) (reg.Output, error) {
