@@ -48,3 +48,27 @@ func TestExpiredWhileWaitingForLock(t *testing.T) {
 		t.Error("an expired job ran")
 	}
 }
+
+// A job may not be valid for longer than the agent allows.
+func TestMaxJobValidity(t *testing.T) {
+	for _, tc := range []struct {
+		valid   time.Duration
+		setting int
+		refused bool
+	}{
+		{valid: 24 * time.Hour},
+		{valid: 24*time.Hour + time.Second, refused: true},
+		{valid: 100 * 365 * 24 * time.Hour, refused: true},
+		{valid: 2 * time.Hour, setting: 3600, refused: true},
+		{valid: 48 * time.Hour, setting: 172800},
+	} {
+		f := newFixture(t)
+		f.c.MaxJobValiditySeconds = tc.setting
+		f.job.Expires = f.job.NotBefore.Add(tc.valid)
+		r := NewRunner(f.c, f.executorF, nil)
+		_, err := r.Handle(context.Background(), f.record(t, echo), envelope.LaneExecutor)
+		if tc.refused != (err != nil) || tc.refused != (f.ran == 0) {
+			t.Errorf("%v with setting %d: ran=%d err=%v", tc.valid, tc.setting, f.ran, err)
+		}
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"github.com/yogzblr/imas/v2/internal/settings"
 	"github.com/yogzblr/imas/v2/internal/version"
@@ -46,6 +47,9 @@ type Config struct {
 	// default <state_dir>/health.json.
 	HealthFile  string `json:"health_file,omitempty"`
 	ServiceName string `json:"service_name,omitempty"`
+	// MaxJobValiditySeconds is the longest nbf-to-exp a job may have;
+	// default 86400 (24 hours).
+	MaxJobValiditySeconds int `json:"max_job_validity_seconds,omitempty"`
 
 	// Sync, if absent, turns the sync loop off.
 	Sync       *settings.Sync                `json:"sync,omitempty"`
@@ -116,9 +120,22 @@ func (c *Config) defaults(base string) {
 	}
 }
 
+// defaultMaxValidity bounds how long a signed job stays usable.
+const defaultMaxValidity = 24 * time.Hour
+
+func (c *Config) maxValidity() time.Duration {
+	if c.MaxJobValiditySeconds > 0 {
+		return time.Duration(c.MaxJobValiditySeconds) * time.Second
+	}
+	return defaultMaxValidity
+}
+
 func (c *Config) validate() error {
 	if c.Tenant == "" || c.AgentID == "" || c.StateDir == "" || len(c.SignSeed) != 32 {
 		return errors.New("tenant, agent_id, state_dir and a 32-byte sign_seed are required")
+	}
+	if c.MaxJobValiditySeconds < 0 {
+		return errors.New("max_job_validity_seconds is negative")
 	}
 	for id, k := range c.JobKeys {
 		if len(k) != 32 {

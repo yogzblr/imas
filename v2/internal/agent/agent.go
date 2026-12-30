@@ -154,6 +154,8 @@ func check(c Config, j envelope.Job, now time.Time) error {
 		return errors.New("job is for another agent")
 	case now.Before(j.NotBefore) || !now.Before(j.Expires):
 		return errors.New("job is outside its validity window")
+	case j.Expires.Sub(j.NotBefore) > c.maxValidity():
+		return fmt.Errorf("job is valid for more than %s", c.maxValidity())
 	case j.EnvelopeVersion != 1:
 		return errors.New("unknown envelope version")
 	case !jobIDPattern.MatchString(j.JobID) || j.Attempt < 1:
