@@ -4,6 +4,7 @@
 package envelope
 
 import (
+	"bytes"
 	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/hpke"
@@ -258,11 +259,47 @@ func SealResult(r Result, key PublicKey, body []byte, signer ed25519.PrivateKey)
 	return out, err
 }
 
+// strictResult refuses a record that is not exactly what r was decoded from: a
+// key twice, one that is not a field, or one spelt in another case. Another
+// reader of the same bytes could take such a record to say something else.
+func strictResult(data []byte, r Result) error {
+	if len(data) > MaxRecord {
+		return errors.New("result record is over the size limit")
+	}
+	got, err := canon.Parse(data)
+	if err != nil {
+		return err
+	}
+	again, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	want, err := canon.Parse(again)
+	if err != nil {
+		return err
+	}
+	a, err := canon.Marshal(got)
+	if err != nil {
+		return err
+	}
+	b, err := canon.Marshal(want)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(a, b) {
+		return errors.New("result record holds something that is not a result field")
+	}
+	return nil
+}
+
 // OpenResult verifies a result and decrypts its body.
 func OpenResult(data []byte, agentPublic ed25519.PublicKey, private []byte) (Result, []byte, error) {
 	var r Result
 	if err := json.Unmarshal(data, &r); err != nil {
 		return r, nil, err
+	}
+	if err := strictResult(data, r); err != nil {
+		return Result{}, nil, err
 	}
 	msg, err := signedFields(r)
 	if err != nil {

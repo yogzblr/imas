@@ -14,6 +14,10 @@ it, extends it, or had to choose** because it says nothing. The JSON Schemas in
 | sync request and response | agent and backend | mTLS; files and manifests signed | `BUILD.md`; `internal/configsync/wire.go` |
 | `update.v1` | backend to updater | sealed to the updater; manifest signed by a release key | below; `internal/updater` |
 
+A reader of `job-result.v1` refuses a record that is not exactly its fields: a
+key twice, an unknown key or one in another case, at any depth, or anything after
+the object.
+
 Payload schemas: `schemas/action-{shell,http,run_sql,goss}.json`,
 `schemas/appdeploy.json`, `schemas/cancel.json`.
 
