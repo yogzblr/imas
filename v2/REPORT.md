@@ -5,18 +5,22 @@ combined build (streams 0 and A to I) on 29 December 2026.
 
 ## CI runs
 
-All on [pull request 350](https://github.com/yogzblr/imas/pull/350), at commit 4d4ab592, the last that changed code; all of its workflows passed. Linux is
+All on [pull request 350](https://github.com/yogzblr/imas/pull/350), at commit b17c5f3c, the last that changed code; all of the `v2` workflows
+passed. The repository-wide `CI` workflow failed there on
+`uat/hub/dmz` `TestCheckEnrollBurstFollowsEnvoys`, which this branch does not
+touch: `check.sh` times with the wall clock, the runner's stepped back, and it
+printed `0.-1s`. Linux is
 `ubuntu-latest`, Windows `windows-latest`.
 
 | Workflow | What it runs | Run |
 |---|---|---|
-| v2 agent | vet, all tests (`-race` on Linux), hardware-fault sweep, README commands, licences, builds | [52588055766](https://github.com/yogzblr/imas/actions/runs/52588055766) |
-| v2 stream A | service, `run_as`, update against systemd and the Windows service manager | [52588056182](https://github.com/yogzblr/imas/actions/runs/52588056182) |
-| v2 stream D | `ssh`/`sudo` against sshd; `winrm`, `become`, `windows_shell` on the runner | [52588055745](https://github.com/yogzblr/imas/actions/runs/52588055745) |
-| v2 stream E | Kubernetes actions and `helm` against `kind` | [52588055754](https://github.com/yogzblr/imas/actions/runs/52588055754) |
-| v2 stream F | real Fluent Bit 5.2.2, Alloy 1.23.0, OpenTelemetry Collector 0.167.0 | [52588056089](https://github.com/yogzblr/imas/actions/runs/52588056089) |
-| v2 updater | updater packages and check 9 | [52588055774](https://github.com/yogzblr/imas/actions/runs/52588055774) |
-| v2 appdeploy | engine and local actions | [52588055799](https://github.com/yogzblr/imas/actions/runs/52588055799) |
+| v2 agent | vet, all tests (`-race` on Linux), hardware-fault sweep, README commands, licences, builds | [52656072823](https://github.com/yogzblr/imas/actions/runs/52656072823) |
+| v2 stream A | service, `run_as`, update against systemd and the Windows service manager | [52656072667](https://github.com/yogzblr/imas/actions/runs/52656072667) |
+| v2 stream D | `ssh`/`sudo` against sshd; `winrm`, `become`, `windows_shell` on the runner | [52656072710](https://github.com/yogzblr/imas/actions/runs/52656072710) |
+| v2 stream E | Kubernetes actions and `helm` against `kind` | [52656072707](https://github.com/yogzblr/imas/actions/runs/52656072707) |
+| v2 stream F | real Fluent Bit 5.2.2, Alloy 1.23.0, OpenTelemetry Collector 0.167.0 | [52656072871](https://github.com/yogzblr/imas/actions/runs/52656072871) |
+| v2 updater | updater packages and check 9 | [52656072657](https://github.com/yogzblr/imas/actions/runs/52656072657) |
+| v2 appdeploy | engine and local actions | [52656072683](https://github.com/yogzblr/imas/actions/runs/52656072683) |
 
 ## Checks (`BUILD.md`)
 
