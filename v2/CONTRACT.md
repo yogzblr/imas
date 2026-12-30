@@ -636,6 +636,8 @@ BUILD.md gives the manifest fields but not its framing. Choices:
   health or did not stay healthy) is recorded in `<state_dir>/rejected.json` and
   refused from then on; publish a higher version. An update stopped before the
   new agent ran, or by the updater being killed, is not recorded.
+- The staged binary is hashed again after the lock wait, and what is copied into
+  place must have the manifest's SHA-256.
 - Health: record version == manifest version and `time` after the start call.
 - Commit: after that first record the updater releases the agent lock and
   watches the new agent for the stable period (`stable_period_seconds` in

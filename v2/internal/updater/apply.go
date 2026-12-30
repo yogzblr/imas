@@ -216,6 +216,11 @@ func (u *Updater) Apply(ctx context.Context, record []byte) (Result, error) {
 		return res, fmt.Errorf("agent lock: %w", err)
 	}
 	defer ex.Unlock()
+	// The wait can be long. The staged file must still be the verified one; the
+	// copy into place checks it again.
+	if got, err := fileSHA256(staged); err != nil || got != c.SHA256 {
+		return res, errors.New("the staged agent changed after it was verified")
+	}
 
 	// From here on a signal must not leave the agent half way.
 	dctx := context.WithoutCancel(ctx)
@@ -262,7 +267,7 @@ func (u *Updater) Apply(ctx context.Context, record []byte) (Result, error) {
 	if err := u.writeJournal(j); err != nil {
 		return fail(err)
 	}
-	if _, err := copyFileAtomic(staged, u.Cfg.AgentPath, info.Mode().Perm()); err != nil {
+	if _, err := copyChecked(staged, u.Cfg.AgentPath, info.Mode().Perm(), c.SHA256); err != nil {
 		return fail(fmt.Errorf("install the new agent: %w", err))
 	}
 	j.Phase = phaseStarting
