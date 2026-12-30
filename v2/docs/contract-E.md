@@ -20,6 +20,7 @@ change something directly, so the engine lists them in a plan without a diff.
 - **Refused:** `tokenFile`, `client-certificate`, `client-key` and
   `certificate-authority`, in a kubeconfig of either form. Only inline data is
   used.
+- **Refused:** a cluster whose `server` is not an `https://` URL.
 - Tokens, passwords, client keys and inline content are added to the masker
   before anything can fail.
 

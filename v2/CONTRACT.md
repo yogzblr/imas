@@ -408,6 +408,7 @@ change something directly, so the engine lists them in a plan without a diff.
   used (`token`, `client-certificate-data`, `client-key-data`,
   `certificate-authority-data`). A host kubeconfig that points at certificate
   files, such as a kubelet's, is refused too.
+- **Refused:** a cluster whose `server` is not an `https://` URL.
 - Tokens, passwords, client keys and inline content are added to the masker
   before anything can fail.
 
