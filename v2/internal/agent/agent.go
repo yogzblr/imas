@@ -63,7 +63,9 @@ func NewRunner(c Config, run Executor, now func() time.Time) *Runner {
 	if root == "" {
 		root = filepath.Join(c.StateDir, "jobs")
 	}
-	return &Runner{Config: c, Exec: run, Now: now, jobs: newDirs(root)}
+	jobs := newDirs(root)
+	jobs.locks = filepath.Join(c.StateDir, "joblocks")
+	return &Runner{Config: c, Exec: run, Now: now, jobs: jobs}
 }
 
 // Sweep removes job directories that no running job owns.

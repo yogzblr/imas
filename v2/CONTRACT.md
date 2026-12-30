@@ -139,6 +139,9 @@ Choices made where `BUILD.md` says nothing. Each is the narrower one.
   already taken, is removed from the inbox with a log line and no result.
 - **Result lost.** If the result cannot be written, the inbox file stays; the
   `seen` record refuses a second run.
+- **Sweep.** A job holds a lock under `<state_dir>/joblocks` while its
+  directory exists. A sweep, in this process or another, leaves a locked
+  directory alone.
 - **Cancel.** The cancel waits (up to 30 s) until the target has ended and its
   directory is gone, then reports `succeeded`. A target that is still waiting
   for the lock counts as running: it ends without running, with status
