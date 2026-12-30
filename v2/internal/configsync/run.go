@@ -308,11 +308,12 @@ func (s *syncer) handle(ctx context.Context, r Response) (bool, error) {
 		return false, s.st.save(s.cfg.StateDir)
 	}
 	s.rejection = ""
-	if set.Hash == s.st.Hash && s.st.State != StateFailed && s.st.State != StateStale {
-		return false, nil // the server resent what was already tried
-	}
+	// Every verified manifest counts, also one that changes no file.
 	if err := s.st.remember(set); err != nil {
 		return false, err
+	}
+	if set.Hash == s.st.Hash && s.st.State != StateFailed && s.st.State != StateStale {
+		return false, s.st.save(s.cfg.StateDir) // the server resent what was already tried
 	}
 	// The hash says which set has been tried, so it is recorded only once every
 	// collector has had it. Without it the server sends the set again.

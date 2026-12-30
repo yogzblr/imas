@@ -44,7 +44,8 @@ forced one. Each is the narrower option. Stream I merges these into
   highest file version and its sha256 per `<tenant>/<collector>/<name>`; highest
   manifest counter and a hash of its file list per `<tenant>/<group>`. All of
   it is keyed by tenant, never by agent or group alone. It is updated once a
-  response has passed verification, before it is applied, so a set that fails to
+  response has passed verification (also one that changes no file), before it is
+  applied, so a set that fails to
   apply cannot be replayed at a lower number either.
 - A lower counter or version is refused. An **equal** one is accepted if it
   carries the same file list or content (a re-signed manifest with a later
