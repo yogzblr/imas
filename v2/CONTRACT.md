@@ -135,9 +135,13 @@ Choices made where `BUILD.md` says nothing. Each is the narrower one.
 - **Result lost.** If the result cannot be written, the inbox file stays; the
   `seen` record refuses a second run.
 - **Cancel.** The cancel waits (up to 30 s) until the target has ended and its
-  directory is gone, then reports `succeeded`. A cancel is refused as not
-  running if job id or attempt differ. A cancel has no allowlist entry and takes
-  no lock.
+  directory is gone, then reports `succeeded`. A target that is still waiting
+  for the lock counts as running: it ends without running, with status
+  `cancelled`. A cancel is refused as not running (`not_running`) if job id or
+  attempt differ from the job in hand. That job id and attempt will then never
+  run: the agent records it, and if the job arrives later (it was waiting behind
+  another one) its result is `cancelled`. A cancel has no allowlist entry and
+  takes no lock.
 - **Agent shutdown** cancels the running job; its result has status `cancelled`
   and the error "agent is stopping".
 - **`run_as`** is a user name resolved with the system's account database. A

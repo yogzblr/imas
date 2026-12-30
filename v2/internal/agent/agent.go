@@ -176,7 +176,14 @@ func (r *Runner) cancel(ctx context.Context, j envelope.Job, plain []byte, res *
 	r.mu.Lock()
 	cur := r.cur
 	if cur == nil || cur.id != j.Target.JobID || cur.attempt != j.Target.Attempt {
+		// The target may still arrive: it can be waiting behind another job.
+		// It must not run after this answer.
+		err := forbid(r.Config.StateDir, j.Target.JobID, j.Target.Attempt)
 		r.mu.Unlock()
+		if err != nil {
+			res.Status = "failed"
+			return actions.Response{ExitCode: -1, Error: "cannot record the cancel: " + err.Error()}
+		}
 		reason := "not_running"
 		res.Status, res.Reason = "failed", &reason
 		return actions.Response{ExitCode: -1, Error: "the target job is not running"}
@@ -223,33 +230,54 @@ func (r *Runner) execute(ctx context.Context, j envelope.Job, plain []byte, res 
 	if err != nil {
 		return fail(err.Error())
 	}
-	// Executor jobs hold the lock shared, so that an update waits for them.
-	if c.LockFile != "" {
-		l, err := lock.Shared(ctx, c.LockFile)
-		if err != nil {
-			return fail("lock: " + err.Error())
-		}
-		defer l.Unlock()
-	}
-	dir, release, err := r.jobs.create(j.JobID, j.Attempt)
-	if err != nil {
-		return fail("job directory: " + err.Error())
-	}
-	// Removed on every end path, and before a cancel is answered.
-	run := &running{id: j.JobID, attempt: j.Attempt, done: make(chan struct{})}
+	// The job can be cancelled from here on, the wait for the lock included.
 	jobCtx, cancelJob := context.WithCancelCause(ctx)
-	run.cancel = cancelJob
+	run := &running{id: j.JobID, attempt: j.Attempt, cancel: cancelJob, done: make(chan struct{})}
+	cancelled := func() actions.Response {
+		res.Status = "cancelled"
+		msg := "job cancelled"
+		if context.Cause(jobCtx) != errCancelled && ctx.Err() != nil {
+			msg = "agent is stopping"
+		}
+		return actions.Response{ExitCode: -1, Error: msg}
+	}
 	r.mu.Lock()
+	if forbidden(c.StateDir, j.JobID, j.Attempt) {
+		r.mu.Unlock()
+		cancelJob(nil)
+		return cancelled()
+	}
 	r.cur = run
 	r.mu.Unlock()
+	// Runs last: the directory and the lock are gone before a cancel is
+	// answered.
 	defer func() {
 		cancelJob(nil)
-		release()
 		r.mu.Lock()
 		r.cur = nil
 		r.mu.Unlock()
 		close(run.done)
 	}()
+	// Executor jobs hold the lock shared, so that an update waits for them.
+	if c.LockFile != "" {
+		l, err := lock.Shared(jobCtx, c.LockFile)
+		if err != nil {
+			if jobCtx.Err() != nil {
+				return cancelled()
+			}
+			return fail("lock: " + err.Error())
+		}
+		defer l.Unlock()
+	}
+	if jobCtx.Err() != nil {
+		return cancelled()
+	}
+	dir, release, err := r.jobs.create(j.JobID, j.Attempt)
+	if err != nil {
+		return fail("job directory: " + err.Error())
+	}
+	// Removed on every end path.
+	defer release()
 	if err := giveDir(dir, sw); err != nil {
 		return failExec(&ExecError{Reason: ReasonUserSwitchFailed, Err: fmt.Errorf("job directory: %w", err)})
 	}
@@ -273,6 +301,28 @@ func (r *Runner) execute(ctx context.Context, j envelope.Job, plain []byte, res 
 		res.Status = "failed"
 	}
 	return resp
+}
+
+// forbid records that a job attempt was cancelled before it was seen.
+func forbid(stateDir, jobID string, attempt int) error {
+	if !jobIDPattern.MatchString(jobID) {
+		return nil // no job with this id is ever run
+	}
+	path := forbidPath(stateDir, jobID, attempt)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(path, nil, 0o600)
+}
+
+func forbidden(stateDir, jobID string, attempt int) bool {
+	_, err := os.Lstat(forbidPath(stateDir, jobID, attempt))
+	// Anything but a clear "no such file" keeps the job from running.
+	return !errors.Is(err, fs.ErrNotExist)
+}
+
+func forbidPath(stateDir, jobID string, attempt int) string {
+	return filepath.Join(stateDir, "seen", fmt.Sprintf("%s.%d.cancel", jobID, attempt))
 }
 
 func claim(stateDir, jobID string, attempt int) error {
