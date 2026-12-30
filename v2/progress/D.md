@@ -1,5 +1,8 @@
 # Stream D: remote appdeploy actions
 
+> **30 December 2026:** `ssh`, `winrm` and their `become` are removed, with
+> `.github/workflows/v2-D.yml`. The notes below record the stream as it was.
+
 ## Done
 
 - `ssh`: hosts (list or comma string), key (path or PEM in memory) and password

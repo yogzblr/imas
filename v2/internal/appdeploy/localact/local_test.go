@@ -556,6 +556,12 @@ func TestGit(t *testing.T) {
 	if _, err := runGit(context.Background(), env, gitArgs{Repo: "git@github.com:x/y.git", Dest: filepath.Join(t.TempDir(), "n")}); err == nil {
 		t.Fatal("ssh URL accepted")
 	}
+	for _, repo := range []string{"ssh://git@github.com/x/y.git", "http://example.com/x.git", "git://example.com/x.git"} {
+		_, err := runGit(context.Background(), env, gitArgs{Repo: repo, Dest: filepath.Join(t.TempDir(), "n")})
+		if err == nil || !strings.Contains(err.Error(), "https") {
+			t.Fatalf("%s: %v", repo, err)
+		}
+	}
 }
 
 func TestGitMasksPassword(t *testing.T) {

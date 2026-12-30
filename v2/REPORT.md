@@ -1,5 +1,11 @@
 # v2 build report
 
+> **Note, 30 December 2026.** The `ssh` and `winrm` actions, their tests, the
+> libraries `masterzen/winrm` and `pkg/sftp`, the example in `examples/D` and the
+> `v2 stream D` workflow have since been removed: the agent ships no tool for
+> reaching other hosts. `windows_shell` stays. Everything below records the
+> earlier build as it was, so it still describes `ssh` and `winrm`.
+
 **Ready for security review.** Not ready to merge without it. Status of the
 combined build (streams 0 and A to I) on 29 December 2026.
 

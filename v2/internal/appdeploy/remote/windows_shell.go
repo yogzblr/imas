@@ -38,10 +38,10 @@ func (windowsShell) Run(ctx context.Context, env registry.Env, with map[string]a
 	}
 	var a windowsShellArgs
 	if err := registry.Decode(with, &a); err != nil {
-		return registry.Output{}, fail(env, "windows_shell", "", err)
+		return registry.Output{}, fail(env, "windows_shell", err)
 	}
 	if a.Command == "" {
-		return registry.Output{}, fail(env, "windows_shell", "", "command is empty")
+		return registry.Output{}, fail(env, "windows_shell", "command is empty")
 	}
 	dir := env.WorkDir
 	if dir == "" {
@@ -50,7 +50,7 @@ func (windowsShell) Run(ctx context.Context, env registry.Env, with map[string]a
 	// The script goes into a file: nothing of it appears in a process list.
 	f, err := os.CreateTemp(dir, "ws-*.ps1")
 	if err != nil {
-		return registry.Output{}, fail(env, "windows_shell", "", "cannot write the script")
+		return registry.Output{}, fail(env, "windows_shell", "cannot write the script")
 	}
 	script := f.Name()
 	defer os.Remove(script)
@@ -59,7 +59,7 @@ func (windowsShell) Run(ctx context.Context, env registry.Env, with map[string]a
 		werr = cerr
 	}
 	if werr != nil {
-		return registry.Output{}, fail(env, "windows_shell", "", "cannot write the script")
+		return registry.Output{}, fail(env, "windows_shell", "cannot write the script")
 	}
 
 	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script)
@@ -77,7 +77,7 @@ func (windowsShell) Run(ctx context.Context, env registry.Env, with map[string]a
 	var exit *exec.ExitError
 	switch {
 	case ctx.Err() != nil:
-		return res, fail(env, "windows_shell", "", "stopped: "+ctx.Err().Error())
+		return res, fail(env, "windows_shell", "stopped: "+ctx.Err().Error())
 	case err == nil, errors.Is(err, exec.ErrWaitDelay):
 		return res, nil
 	case errors.As(err, &exit):
@@ -85,9 +85,9 @@ func (windowsShell) Run(ctx context.Context, env registry.Env, with map[string]a
 		if t := tail(cleanCLIXML(errOut.String()), 500); t != "" {
 			detail += ": " + t
 		}
-		return res, fail(env, "windows_shell", "", detail)
+		return res, fail(env, "windows_shell", detail)
 	}
-	return res, fail(env, "windows_shell", "", "cannot start powershell.exe")
+	return res, fail(env, "windows_shell", "cannot start powershell.exe")
 }
 
 func envPairs(m map[string]string) []string {

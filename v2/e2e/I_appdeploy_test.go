@@ -68,6 +68,15 @@ func appdeployJob(t *testing.T, e *Env, bundle, mode string, timeout int, params
 	return e.Deliver(record)
 }
 
+// noSecret fails if the secret is in the log, the result or a state file.
+func noSecret(t *testing.T, e *Env, res *Result, log, secret string) {
+	t.Helper()
+	if strings.Contains(log+res.Body.Stdout+res.Body.Stderr+res.Body.Error+string(res.Body.Output), secret) {
+		t.Error("a secret is in the log or the result")
+	}
+	notInState(t, e, secret)
+}
+
 // notInState fails if the secret is in any file the agent keeps.
 func notInState(t *testing.T, e *Env, secret string) {
 	t.Helper()
