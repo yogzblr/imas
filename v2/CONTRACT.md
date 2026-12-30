@@ -331,6 +331,8 @@ which has the whole file rendered before it is parsed.
   supported. `remove` refuses a filesystem root and the bundle directory.
   `chmod` is an error on Windows. `archive` writes zip and tar.gz.
 - `git`: `https` only, `go-git`, no `git` binary and no host git configuration.
+  A repository holding a symbolic link that leads out of `dest` is refused and
+  removed, and later steps may not write through a link out of `dest`.
   `ref` may be a branch, a tag, a `refs/` name or a full commit hash; `depth`
   defaults to 1. `dest` must be empty or new. The step output is
   `{"commit","dest"}`.
