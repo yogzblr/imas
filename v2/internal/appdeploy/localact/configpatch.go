@@ -160,7 +160,7 @@ func runPatch(ctx context.Context, env registry.Env, a patchArgs) (registry.Outp
 	fail := func(err error) (registry.Output, error) {
 		return registry.Output{}, fmt.Errorf("config-patch: %w", err)
 	}
-	path, err := abs(env, a.File)
+	path, err := writeTo(env, a.File)
 	if err != nil {
 		return fail(err)
 	}
@@ -241,7 +241,7 @@ func runPatch(ctx context.Context, env registry.Env, a patchArgs) (registry.Outp
 	if bytes.Equal(out, data) {
 		return registry.Output{}, nil // nothing to change; leave the file alone
 	}
-	if err := writeFileAtomic(path, out, mode); err != nil {
+	if err := writeFileAtomic(env, path, out, mode); err != nil {
 		return fail(errPath(err))
 	}
 	return registry.Output{}, nil

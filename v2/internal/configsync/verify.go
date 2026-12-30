@@ -77,8 +77,11 @@ func manifestFilesHash(m Manifest) (string, error) {
 // Verify checks a response and returns the merged set. Nothing is trusted
 // before its signature has been checked. It does not change v.Seen.
 func (v Verifier) Verify(resp Response) (*Set, error) {
-	if len(resp.Manifests) == 0 || len(resp.Manifests) > 2 {
-		return nil, fmt.Errorf("expected 1 or 2 manifests, got %d", len(resp.Manifests))
+	// Always two: the tenant's and the shared one, each signed even when it
+	// lists nothing. A response that could leave one out would let a server
+	// without the signing key drop a tenant's overrides or the shared files.
+	if len(resp.Manifests) != 2 {
+		return nil, fmt.Errorf("expected the manifests of the tenant and of %q, got %d manifests", SharedTenant, len(resp.Manifests))
 	}
 	if len(resp.Files) > MaxFiles {
 		return nil, fmt.Errorf("%d files is over the limit of %d", len(resp.Files), MaxFiles)
@@ -108,6 +111,11 @@ func (v Verifier) Verify(resp Response) (*Set, error) {
 			return nil, errors.New("manifest: bad signature")
 		}
 		byTenant[m.Tenant] = m
+	}
+	for _, tenant := range []string{v.Tenant, SharedTenant} {
+		if _, ok := byTenant[tenant]; !ok {
+			return nil, fmt.Errorf("no manifest for tenant %q", tenant)
+		}
 	}
 	var notAfter time.Time
 	for _, m := range resp.Manifests {

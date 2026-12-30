@@ -43,7 +43,7 @@ func runGit(ctx context.Context, env registry.Env, a gitArgs) (registry.Output, 
 	if !a.allowAnyURL && !strings.HasPrefix(a.Repo, "https://") {
 		return registry.Output{}, errors.New("git: repo must be an https URL")
 	}
-	dest, err := abs(env, a.Dest)
+	dest, err := writeTo(env, a.Dest)
 	if err != nil {
 		return registry.Output{}, fmt.Errorf("git: dest: %w", err)
 	}

@@ -37,8 +37,10 @@ Narrower than it says:
   `appdeploy`.
 - `helm` does not take `repo/name`; a remote chart needs an exact version or a
   digest.
-- A kubeconfig with an `exec` or `auth-provider` user, or
-  `insecure-skip-tls-verify`, is refused.
+- A kubeconfig with an `exec` or `auth-provider` user,
+  `insecure-skip-tls-verify`, or a field that names a file on the host
+  (`tokenFile`, `client-certificate`, `client-key`, `certificate-authority`) is
+  refused.
 - Some `goss` resource types are refused on Windows.
 - A bundle may hold no link at all.
 - There is no `ssh` or `winrm` action: the agent ships no tool for reaching
@@ -47,7 +49,9 @@ Narrower than it says:
 
 Different:
 
-- `manifests` in a sync response carries one or two manifests (the tenant's and
+- A workflow is read as YAML before templates are rendered into its fields, not
+  rendered as text first (see "Templates").
+- `manifests` in a sync response carries exactly two manifests (the tenant's and
   `*`), each signed alone; "the merged manifest list" is their merge.
 - `agent_stats` carries `uptime_s`; `restarts` is always 0 and the rest is left
   out.
@@ -195,6 +199,14 @@ or extends it. Each is the narrower choice.
 - A bundle may not hold a link of any kind. `file unarchive` may extract
   symbolic links whose target stays inside the destination (release archives
   have them); hard links, devices and links that leave are refused in both.
+  "Stays inside" is judged on the disk, following links that are already there
+  (`a -> .` with `b -> a/..` leaves), and every link in the destination is
+  checked again after the last entry. A refused archive's links are removed;
+  files already unpacked stay. A link that led out of the destination before
+  the step is left alone.
+- A later step of the same job that writes by a path into an unarchived
+  destination (`file`, `download`, `template`, `config-patch`, `git`) fails if
+  the path leads out of it through a link. `shell` is not restricted this way.
 - `git`: the commit must be a full hash. The commit is fetched alone when the
   server allows it, otherwise the branches are fetched. The `.git` directory is
   removed and the tree must hold only files and directories.
@@ -217,24 +229,36 @@ or extends it. Each is the narrower choice.
   to disk by the engine. A secret that a step writes into a file (a `template`
   with the secret in it, a `shell` command) is the job's own act.
 
-### Templates (two passes)
+### Templates
 
-The workflow file is rendered once before it is parsed; each step's `with` is
-rendered again just before the step runs, with the outputs so far.
+The workflow file is **read as YAML first**, and templates are then rendered
+into the strings it holds, one string at a time. Rendered text is never read as
+YAML, or as a template, again. So no value, however a template reaches it
+(`params.p`, `params.get(...)`, `params.items()`, a built-up key,
+`| b64decode`), can add a job, a step or a field. This differs from BUILD.md,
+which has the whole file rendered before it is parsed.
 
-- A tag is **kept for the second pass**, not rendered in the first, when it uses
-  `steps`, any secret, or a value that is not plain text (a value with a quote,
-  a colon and a space, `#`, a newline, a brace, a backslash and so on, which is
-  also every Windows path). This is what stops a parameter from adding YAML
-  structure or a template to the workflow. The result is that such values work
-  **inside a step's `with`** and nowhere else: a kept tag in a job name, `needs`,
-  step name, `uses`, `output`, `retry_delay` or `timeout` is an error, and so is
-  a block tag (`{% if %}`, `{% for %}`) that uses one. Plain-text parameters are
-  unrestricted.
-- A value that comes out of the first pass is rendered again in the second.
-  To write the literal text `{{ x }}` into a `with`, set
-  `template_delimiters: alternative` in the manifest, which makes `{< >}`,
-  `{<% %>}` and `{<# #>}` the delimiters and leaves `{{ }}` as text.
+- **The file must be YAML as written.** A value that starts with a template is
+  quoted (`path: "{{ params.dir }}"`). A block tag (`{% if %}`, `{% for %}`)
+  works inside one string; it cannot surround lines of the file, so jobs and
+  steps cannot be made conditional or repeated that way. A `list` parameter
+  cannot be spliced into a list field (`{{ }}` produces text).
+- A step's `with` is rendered just before the step runs, with `params`,
+  `steps`, `manifest_dir` and `env`. A key of a map below a field may be a
+  template; a field's name may not, and two keys that render to the same text
+  fail the step.
+- `name` (workflow, job, step), `retries`, `ignore_errors`, `retry_delay` and
+  `timeout` may be templates of `params`, `manifest_dir` and `env`. They are
+  rendered once before anything runs. **Secrets and `steps` are not available
+  there**, since names are logged and reported.
+- `uses`, `needs` and `output` may not be templates: they say what runs and in
+  which order.
+- A template in a `with` that does not parse, or a block tag that uses `steps`,
+  is found before any step runs.
+- To write the literal text `{{ x }}` into a `with`, use
+  `{% raw %}{{ x }}{% endraw %}`, or set `template_delimiters: alternative` in
+  the manifest, which makes `{< >}`, `{<% %>}` and `{<# #>}` the delimiters and
+  leaves `{{ }}` as text.
 - Undefined values are errors. `include`, `extends`, `import` and `from` do not
   exist, so a template can read no file; `file_content` reads inside the bundle
   only.
@@ -346,6 +370,11 @@ change something directly, so the engine lists them in a plan without a diff.
 - **Refused:** a user with `exec` or `auth-provider` (they run a program, which
   the action list does not cover) and a cluster with
   `insecure-skip-tls-verify`. There is no way to turn either on.
+- **Refused:** `tokenFile`, `client-certificate`, `client-key` and
+  `certificate-authority`, in a kubeconfig of either form. Only inline data is
+  used (`token`, `client-certificate-data`, `client-key-data`,
+  `certificate-authority-data`). A host kubeconfig that points at certificate
+  files, such as a kubelet's, is refused too.
 - Tokens, passwords, client keys and inline content are added to the masker
   before anything can fail.
 
@@ -406,14 +435,16 @@ forced one. Each is the narrower option.
 
 - `version`, `counter` are JSON integers. `signature` is base64 (standard, with
   padding), 64 bytes, as in the job envelope. `not_after` is RFC 3339.
-- **`manifests` carries one or two manifests**: one for the agent's own tenant
-  and, if there are shared files, one with `tenant` `"*"`. Each is signed
-  alone, lists only its own tenant's files, and has the agent's group. The
-  agent merges them (a tenant file replaces a shared file of the same
-  collector and name) and hashes the merged list. The text of BUILD.md says
-  "the merged manifest list", which this reads as "the lists of the manifests,
-  merged". A response without a manifest is refused, an empty set included: an
-  empty manifest says "nothing" with a signature.
+- **`manifests` carries exactly two manifests**: one for the agent's own tenant
+  and one with `tenant` `"*"` for the shared files. **Both are in every 200
+  response.** A set with no files is sent as a signed manifest with an empty
+  `files` list, never left out, so a server without the signing key cannot drop
+  a tenant's overrides or the shared files. A response missing either is
+  refused. Each is signed alone, lists only its own tenant's files, and has the
+  agent's group. The agent merges them (a tenant file replaces a shared file of
+  the same collector and name) and hashes the merged list. The text of BUILD.md
+  says "the merged manifest list", which this reads as "the lists of the
+  manifests, merged".
 - A file's `tenant` is the manifest it belongs to. `files` holds every file of
   both manifests, shared ones included, and **exactly** those: a file no
   manifest lists, or a listed file not sent, or one whose version or sha256

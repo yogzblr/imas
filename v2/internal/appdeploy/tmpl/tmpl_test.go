@@ -1,7 +1,6 @@
 package tmpl
 
 import (
-	"strings"
 	"testing"
 )
 
@@ -66,34 +65,6 @@ func TestAlternativeDelimiters(t *testing.T) {
 	}
 }
 
-func TestRenderLaterKeepsSteps(t *testing.T) {
-	r := newR(t, false)
-	src := "a: {{ params.x }}\nb: \"{{ steps.out.field | upper }}\"\nc: {{ ' {{ ' ~ steps.k }}\n"
-	got, err := r.RenderLater(src, map[string]any{"params": map[string]any{"x": 1}}, keepSteps)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(got, "a: 1") || !strings.Contains(got, `{{ steps.out.field | upper }}`) {
-		t.Fatalf("%q", got)
-	}
-	// And the second pass fills them.
-	got, err = r.Render(got, map[string]any{"steps": map[string]any{"out": map[string]any{"field": "z"}, "k": "K"}})
-	if err != nil || !strings.Contains(got, `b: "Z"`) {
-		t.Fatalf("%q, %v", got, err)
-	}
-	if _, err := r.RenderLater("{% if steps.x %}y{% endif %}", nil, keepSteps); err == nil {
-		t.Fatal("block tag with steps accepted")
-	}
-}
-
-func TestRenderLaterAlternative(t *testing.T) {
-	r := newR(t, true)
-	got, err := r.RenderLater("{< params.a >}/{< steps.x >}/{{ keep }}", map[string]any{"params": map[string]any{"a": "p"}}, keepSteps)
-	if err != nil || got != "p/{< steps.x >}/{{ keep }}" {
-		t.Fatalf("%q, %v", got, err)
-	}
-}
-
 // A step output is data: a value that looks like a template is not rendered.
 func TestOutputIsNotATemplate(t *testing.T) {
 	r := newR(t, false)
@@ -102,8 +73,6 @@ func TestOutputIsNotATemplate(t *testing.T) {
 		t.Fatalf("%q, %v", got, err)
 	}
 }
-
-func keepSteps(inner string) bool { return StepsRef.MatchString(inner) }
 
 // gonja parses a conditional expression nested inside another only when the
 // inner one is in parentheses. The unparenthesised chain is a parse error,

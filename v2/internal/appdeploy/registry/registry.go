@@ -30,6 +30,8 @@ type Env struct {
 	// derived secret to it, and pass errors and diffs through it.
 	Log  *joblog.Logger
 	Mask *secret.Masker
+	// Trees holds the directories filled from archives and repositories.
+	Trees *Trees
 }
 
 // Output is a step's result. Stdout becomes steps.<key>; it is data and is
