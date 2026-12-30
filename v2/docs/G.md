@@ -11,7 +11,8 @@ PowerShell: the same with `.\updater.exe`, `.\jobctl.exe`, `.\agent.exe`.
 `apply` verifies, stages, self-tests, waits for the exclusive lock, stops the
 service, swaps the file, starts the service and waits up to 60 s for a health
 record of the new version (`-health-timeout` may only shorten this). If the
-agent does not come up, the previous one is put back. Nothing changes before the
+agent does not come up, or does not stay healthy for the stable period
+(`stable_period_seconds`, default 300), the previous one is put back. Nothing changes before the
 service is stopped. `jobctl update -fault bad-signature|bad-hash|unknown-key|wrong-ring|wrong-tenant`
 writes updates that must change nothing.
 
@@ -29,7 +30,7 @@ Until A merges, a good update stops at "service: not built", unchanged.
 6. `updater.lock` (one updater), recover any journal, then `lock.Exclusive`
    on the agent lock (waits for jobs and config applies; new ones queue).
 7. Journal `stopping` -> stop -> `swapping` -> rename -> `starting` -> start ->
-   health -> `committed` -> `state.json`. A kill at any point leaves a journal;
+   health -> `watching` -> `committed` -> `state.json`. A kill at any point leaves a journal;
    `recover` (and the next `apply`) rolls back every phase but `committed`.
    After the journal is written, signals no longer cancel the update.
 

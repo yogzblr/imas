@@ -633,4 +633,12 @@ BUILD.md gives the manifest fields but not its framing. Choices:
 - No expiry in the manifest: a replay can only install a version that is newer
   than the highest installed, so it repeats the signed intent.
 - Health: record version == manifest version and `time` after the start call.
+- Commit: after that first record the updater releases the agent lock and
+  watches the new agent for the stable period (`stable_period_seconds` in
+  `updater.json`, default 300). If the service stops, the agent restarts (another
+  version or PID in the health record) or the newest record is over 45 s old,
+  the previous agent is put back. The update is committed, and the backup
+  deleted, only at the end of the period. An updater interrupted while watching
+  starts the whole period again on `recover`. `updater apply` therefore returns
+  after the stable period.
 - The updater does not update itself (component `updater` is refused).

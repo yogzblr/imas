@@ -63,7 +63,7 @@ func install(t *testing.T, e *Env, agentFields map[string]any) *installed {
 		fields[k] = v
 	}
 	editJSON(t, e.Path("agent.json"), fields)
-	editJSON(t, e.Path("updater.json"), map[string]any{"service_name": name})
+	editJSON(t, e.Path("updater.json"), map[string]any{"service_name": name, "stable_period_seconds": 5})
 	i := &installed{t: t, e: e, agent: e.Path("bin/" + Exe("agent"))}
 	copyExe(t, buildVersioned(t, "1.0.0"), i.agent)
 	i.service("install")

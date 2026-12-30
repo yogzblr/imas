@@ -72,6 +72,9 @@ func validateConfig(c settings.Updater) error {
 	if strings.Contains(c.Repository, "://") && !strings.HasPrefix(c.Repository, "https://") {
 		return errors.New("repository must be a folder or an https URL")
 	}
+	if c.StablePeriodSeconds < 0 {
+		return errors.New("stable_period_seconds is negative")
+	}
 	for id, k := range c.ReleaseKeys {
 		if len(k) != 32 {
 			return fmt.Errorf("release key %q is not 32 bytes", id)
