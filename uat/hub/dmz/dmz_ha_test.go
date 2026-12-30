@@ -378,6 +378,45 @@ func TestCheckWallClockStepsBack(t *testing.T) {
 	}
 }
 
+// stubTickingUptime is cat(1) with a fake /proc/uptime that moves 1.07 s on
+// at each read, so what is left of a wait is never a whole tenth of a second.
+const stubTickingUptime = `#!/usr/bin/env bash
+if [[ $* == /proc/uptime ]]; then
+	n=$("${REAL_CAT:?}" "${STUB_CLOCK:?}" 2>/dev/null || echo 0)
+	echo $((n + 1)) >"$STUB_CLOCK"
+	cs=$((100000 + n * 107))
+	printf '%d.%02d 0.00\n' $((cs / 100)) $((cs % 100))
+	exit 0
+fi
+exec "${REAL_CAT:?}" "$@"
+`
+
+// stubRecordingSleep is sleep(1), noting what it was asked for.
+const stubRecordingSleep = `#!/usr/bin/env bash
+echo "$*" >>"${STUB_SLEEPS:?}"
+exec "${REAL_SLEEP:?}" "$@"
+`
+
+// D11 must wait all that is left of --refill-wait: cutting it to a tenth of a
+// second made the wait up to 99 ms short.
+func TestCheckRefillWaitIsNotCutShort(t *testing.T) {
+	stubTool(t, "cat", stubTickingUptime)
+	stubTool(t, "sleep", stubRecordingSleep)
+	sleeps := filepath.Join(t.TempDir(), "sleeps")
+	t.Setenv("STUB_SLEEPS", sleeps)
+	t.Setenv("STUB_CLOCK", filepath.Join(t.TempDir(), "clock"))
+
+	_, out := runCheckN(t, 3, "dmz.uat.test", []string{"dmz.uat.test", "dmz.uat.imas.internal"}, nil, "", "--refill-wait", "6")
+	asked, err := os.ReadFile(sleeps)
+	if err != nil {
+		t.Fatalf("check.sh did not sleep: %v\n%s", err, out)
+	}
+	// One read of the clock, 1.07 s, has passed since the burst ended.
+	if !regexp.MustCompile(`(?m)^4\.930$`).Match(asked) {
+		t.Errorf("want a sleep of 4.930 s, got %q\n%s", asked, out)
+	}
+}
+
 // A burst slower than the fill interval cannot show the limit: D9 says so
 // rather than report a missing limit, and a burst that did see a 429 still
 // passes with its duration.
