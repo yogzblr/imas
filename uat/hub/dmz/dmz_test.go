@@ -792,6 +792,9 @@ func runCheckN(t *testing.T, nodes int, host string, certHosts []string, faults 
 	if !opensslThree() {
 		t.Skip("OpenSSL 3 not on PATH")
 	}
+	if _, err := os.Stat("/proc/uptime"); err != nil {
+		t.Skip("no /proc/uptime: check.sh runs on Linux")
+	}
 	p := newPKI(t, certHosts[0], certHosts[1:]...)
 	lb := &roundRobin{}
 	for i := 0; i < nodes; i++ {

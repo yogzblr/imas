@@ -282,7 +282,8 @@ uat/hub/dmz/check.sh --endpoints endpoints.json --ca-file uat-ca.pem [--kubeconf
 ```
 
 Only curl and openssl touch the network (plus jq for the endpoints file and
-coreutils). OpenSSL 3 is required. Every probe connects to `dmz.public_ip`
+coreutils). OpenSSL 3 and Linux are required: D9 and D11 time with
+`/proc/uptime`, so a step of the wall clock cannot change a verdict. Every probe connects to `dmz.public_ip`
 (or the FQDN, or `--connect ADDRESS`, for instance a load balancer's) and
 sends the FQDN as SNI and Host; curl never uses a proxy,
 because the probe must come from the runner's own connection, the one the

@@ -108,6 +108,7 @@ done
 [[ -z $kubeconfig || -r $kubeconfig ]] || dmz_die "kubeconfig '$kubeconfig' is not readable"
 
 dmz_need jq curl openssl timeout xargs seq
+[[ -r /proc/uptime ]] || dmz_die "/proc/uptime is not readable: D9 and D11 time with it (Linux only)"
 openssl version | grep -q '^OpenSSL 3' || dmz_die "OpenSSL 3 is required (-no-CAstore, pkeyutl -rawin)"
 openssl x509 -in "$ca_file" -noout 2>/dev/null || dmz_die "'$ca_file' is not a PEM certificate"
 dmz_load_endpoints "$endpoints"
@@ -186,9 +187,17 @@ farmer_failed() { [[ $code == 401 && $body == *'"error":"enrollment_failed"'* ]]
 
 enroll() { http POST /v1/enroll -H 'Content-Type: application/json' --data '{}'; }
 
-# now_ms: the wall clock in milliseconds. ms_secs MS: MS as seconds, one
-# decimal.
-now_ms() { date +%s%3N; }
+# now_ms: milliseconds since boot, for measuring elapsed time only. From
+# /proc/uptime, which never steps: the wall clock (date, and bash's SECONDS,
+# which is computed from it) does, and a step back during D9's burst once
+# printed "burst took 0.-1s". Read with cat so that the tests can stand in a
+# clock. ms_secs MS: MS (0 or more) as seconds, one decimal.
+now_ms() {
+	local up frac
+	read -r up _ <<<"$(cat /proc/uptime)"
+	frac=${up#*.}
+	echo $((${up%.*} * 1000 + 10#$frac * 10))
+}
 ms_secs() { printf '%d.%d' $(($1 / 1000)) $(($1 % 1000 / 100)); }
 
 # burst DIR N: N POST /v1/enroll, burst_parallel in flight, each its own
