@@ -52,6 +52,15 @@ jobs:
           New-Item -ItemType Directory $tmp | Out-Null
           icacls $tmp /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F'
           icacls $tmp /setowner '*S-1-5-32-544'
+      - name: TEMPORARY repeat the rollback test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TMP: C:\imas-ci
+          TEMP: C:\imas-ci
+          IMAS_TEST_SERVICE: "1"
+          CGO_ENABLED: "0"
+        run: go test -count=80 -failfast -timeout 45m -v -run 'TestICheck9Rollback' ./e2e
       # Not Git Bash: what it creates belongs to the runner's own account.
       - name: Windows, as Administrator
         if: runner.os == 'Windows'
