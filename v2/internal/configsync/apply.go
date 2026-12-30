@@ -60,6 +60,20 @@ func writeSet(dir string, files []SetFile) error {
 	return nil
 }
 
+// createFile writes a file that is not there yet; it never writes through a
+// link.
+func createFile(path string, content []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(content)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
 func filePaths(dir string, files []SetFile) []string {
 	paths := make([]string, len(files))
 	for i, f := range files {
@@ -91,7 +105,10 @@ func validate(ctx context.Context, c settings.Collector, stage string, files []S
 			}
 			b.WriteString("@INCLUDE " + p + "\n")
 		}
-		if err := os.WriteFile(main, []byte(b.String()), 0o644); err != nil {
+		if err := os.RemoveAll(main); err != nil {
+			return "", err
+		}
+		if err := createFile(main, []byte(b.String())); err != nil {
 			return "", err
 		}
 		cmd := make(settings.Command, len(step.Command))
