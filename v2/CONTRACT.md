@@ -638,6 +638,14 @@ forced one. Each is the narrower option.
   from BUILD.md); the canonical JSON of a signature is the same `canon` the
   jobs use.
 
+## Configuration and key files
+
+`agent.json`, `updater.json` and the sync `key_file` hold secrets: nobody else
+may read or write them (Unix mode 0600; on Windows no access for anyone but the
+owner, Administrators and SYSTEM). The sync `cert_file` and `ca_file` and the
+updater's `ca_file` may be read by others but not written. Both programs refuse
+to load a configuration that breaks this.
+
 ## Updates
 
 BUILD.md gives the manifest fields but not its framing. Choices:

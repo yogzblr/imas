@@ -288,5 +288,3 @@ func TestJobsHoldTheLockShared(t *testing.T) {
 		t.Fatal("the exclusive lock could be taken while a job ran")
 	}
 }
-
-func targetOf(id string) *envelope.Target { return &envelope.Target{JobID: id, Attempt: 1} }

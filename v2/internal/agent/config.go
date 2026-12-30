@@ -9,11 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"time"
 
+	"github.com/yogzblr/imas/v2/internal/secfile"
 	"github.com/yogzblr/imas/v2/internal/settings"
 	"github.com/yogzblr/imas/v2/internal/version"
 )
@@ -61,7 +63,7 @@ var collectorNames = []string{"fluent-bit", "otel-collector", "alloy"}
 // LoadConfig reads the file and refuses one that others can read or write.
 func LoadConfig(path string) (Config, error) {
 	var c Config
-	if err := checkPrivate(path); err != nil {
+	if err := secfile.Private(path); err != nil {
 		return c, err
 	}
 	data, err := os.ReadFile(path)
@@ -85,7 +87,30 @@ func LoadConfig(path string) (Config, error) {
 	if err := c.validate(); err != nil {
 		return c, fmt.Errorf("%s: %w", path, err)
 	}
+	if err := c.checkKeyFiles(); err != nil {
+		return c, fmt.Errorf("%s: %w", path, err)
+	}
 	return c, nil
+}
+
+// checkKeyFiles checks the files the sync loop reads. One that is not there is
+// left to the loop to report.
+func (c *Config) checkKeyFiles() error {
+	if c.Sync == nil {
+		return nil
+	}
+	for _, f := range []struct {
+		path  string
+		check func(string) error
+	}{{c.Sync.KeyFile, secfile.Private}, {c.Sync.CertFile, secfile.Protected}, {c.Sync.CAFile, secfile.Protected}} {
+		if f.path == "" {
+			continue
+		}
+		if err := f.check(f.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
 }
 
 func (c *Config) defaults(base string) {

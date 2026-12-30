@@ -37,4 +37,4 @@ Until A merges, a good update stops at "service: not built", unchanged.
 ## To wire elsewhere (not mine)
 - The service unit (A/I) should run `updater recover` before starting the agent
   after a reboot.
-- `updater.json` permissions on Windows are not checked (only on Linux).
+- `updater.json` permissions are checked on Linux and Windows.

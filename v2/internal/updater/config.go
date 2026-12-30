@@ -3,11 +3,12 @@ package updater
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
+	"github.com/yogzblr/imas/v2/internal/secfile"
 	"github.com/yogzblr/imas/v2/internal/settings"
 )
 
@@ -16,14 +17,8 @@ import (
 // needs. Relative paths are resolved against the file's directory.
 func LoadConfig(path string) (settings.Updater, error) {
 	var c settings.Updater
-	info, err := os.Stat(path)
-	if err != nil {
+	if err := secfile.Private(path); err != nil {
 		return c, err
-	}
-	// Windows access lists are checked for agent.json by stream A (step 2);
-	// this file is not covered there. See docs/G.md.
-	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
-		return c, fmt.Errorf("%s holds private keys: set its mode to 0600", path)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -56,6 +51,12 @@ func LoadConfig(path string) (settings.Updater, error) {
 	}
 	if err := validateConfig(c); err != nil {
 		return c, fmt.Errorf("%s: %w", path, err)
+	}
+	// It decides which server the updater believes.
+	if c.CAFile != "" {
+		if err := secfile.Protected(c.CAFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return c, fmt.Errorf("%s: %w", path, err)
+		}
 	}
 	return c, nil
 }
