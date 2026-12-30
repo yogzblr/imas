@@ -512,7 +512,9 @@ forced one. Each is the narrower option.
 - A state file that exists but cannot be parsed stops the loop: starting empty
   would forget the highest numbers.
 - `hash` in the request is the hash of the last set that was verified and
-  tried, whether or not it applied. A set that was *refused* does not change
+  tried, whether or not it applied. It is `""` while a set is being applied,
+  and stays so if the agent stops before every collector has had it (waiting
+  for the lock included), so that the server sends the set again. A set that was *refused* does not change
   it, so the server keeps sending it and the agent keeps refusing it at the
   normal poll rate, and reports `failed` with the reason.
 

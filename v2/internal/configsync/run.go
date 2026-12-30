@@ -314,7 +314,9 @@ func (s *syncer) handle(ctx context.Context, r Response) (bool, error) {
 	if err := s.st.remember(set); err != nil {
 		return false, err
 	}
-	s.st.Hash, s.st.State = set.Hash, StateApplying
+	// The hash says which set has been tried, so it is recorded only once every
+	// collector has had it. Without it the server sends the set again.
+	s.st.Hash, s.st.State = "", StateApplying
 	if err := s.st.save(s.cfg.StateDir); err != nil {
 		return false, err
 	}
@@ -353,7 +355,7 @@ func (s *syncer) handle(ctx context.Context, r Response) (bool, error) {
 			return true, nil
 		}
 	}
-	s.st.State = StateApplied
+	s.st.Hash, s.st.State = set.Hash, StateApplied
 	if failed {
 		s.st.State = StateFailed
 	}
