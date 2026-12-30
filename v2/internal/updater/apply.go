@@ -440,7 +440,6 @@ func (u *Updater) rollback(ctx context.Context, j journal) error {
 			return err
 		}
 		since := u.Now()
-		u.Log.Warn("TEMPORARY rollback state", "service", st, "since", since)
 		if st != service.Running {
 			if err := u.Svc.Start(ctx, u.Cfg.ServiceName); err != nil {
 				return fmt.Errorf("start the service: %w", err)

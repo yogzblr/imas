@@ -42,20 +42,6 @@ jobs:
           sudo env "PATH=$PATH" "HOME=$HOME" IMAS_TEST_SERVICE=1 CGO_ENABLED=0 \
             go test -count=1 -v -run 'TestACheck10Service|TestARunAsLinux|TestICheck9' ./e2e
       # The Windows runner's account is an Administrator.
-      - name: TEMPORARY repeat the rollback test (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        env:
-          IMAS_TEST_SERVICE: "1"
-          CGO_ENABLED: "0"
-        run: |
-          go test -count=30 -failfast -timeout 45m -v -run 'TestICheck9Rollback' ./e2e
-          $failed = $LASTEXITCODE
-          if ($failed) {
-            Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Service Control Manager'} -MaxEvents 80 |
-              Sort-Object TimeCreated | ForEach-Object { "{0:HH:mm:ss.fff} {1} {2}" -f $_.TimeCreated.ToUniversalTime(), $_.Id, $_.Message }
-          }
-          exit $failed
       - name: Windows, as Administrator
         if: runner.os == 'Windows'
         run: IMAS_TEST_SERVICE=1 CGO_ENABLED=0 go test -count=1 -v -run 'TestACheck10Service|TestICheck9' ./e2e
