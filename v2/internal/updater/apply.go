@@ -36,6 +36,10 @@ const (
 	rollbackLockWait = time.Minute
 )
 
+// errRestored says that a rollback put the previous agent's file back but that
+// agent did not come up. The update is undone; only its health is wrong.
+var errRestored = errors.New("the previous agent is back but not healthy")
+
 // Updater applies updates to one agent installation.
 type Updater struct {
 	Cfg settings.Updater
@@ -167,7 +171,9 @@ func (u *Updater) Apply(ctx context.Context, record []byte) (Result, error) {
 	}
 	defer one.Unlock()
 	// Whatever an earlier, killed updater left is finished or undone first.
-	if err := u.recover(ctx); err != nil {
+	if err := u.recover(ctx); errors.Is(err, errRestored) {
+		u.Log.Warn("update: an earlier update was rolled back", "error", err)
+	} else if err != nil {
 		return res, fmt.Errorf("an earlier update is unfinished: %w", err)
 	}
 	// Staged files are never reused.
@@ -234,7 +240,9 @@ func (u *Updater) Apply(ctx context.Context, record []byte) (Result, error) {
 		return res, err
 	}
 	fail := func(cause error) (Result, error) {
-		if rerr := u.rollback(dctx, j); rerr != nil {
+		if rerr := u.rollback(dctx, j); errors.Is(rerr, errRestored) {
+			return res, fmt.Errorf("%w; the previous agent %s is back, but: %v", cause, from, rerr)
+		} else if rerr != nil {
 			return res, fmt.Errorf("%w; rollback failed, run \"updater recover\": %v", cause, rerr)
 		}
 		return res, fmt.Errorf("%w; the previous agent %s is back", cause, from)
@@ -583,16 +591,19 @@ func (u *Updater) rollback(ctx context.Context, j journal) error {
 			return fmt.Errorf("restore the agent: %w", err)
 		}
 	}
+	// The file is back: the update is undone, and the journal goes whether or
+	// not the old agent comes up, so that a fixed release can still be applied.
+	var unhealthy error
 	if j.WasRunning {
 		if err := u.restart(ctx, j.From); err != nil {
-			return fmt.Errorf("the previous agent %s: %w", j.From, err)
+			unhealthy = fmt.Errorf("%w: %s: %v", errRestored, j.From, err)
 		}
 	}
 	if err := os.Remove(u.path("journal.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	_ = os.Remove(j.Backup)
-	return nil
+	return unhealthy
 }
 
 // restart starts the service unless it runs, and waits for the health of the

@@ -643,6 +643,9 @@ BUILD.md gives the manifest fields but not its framing. Choices:
   version or PID in the health record) or the newest record is over 45 s old,
   the previous agent is put back. The update is committed, and the backup
   deleted, only at the end of the period. An updater interrupted while watching
-  starts the whole period again on `recover`. `updater apply` therefore returns
+  starts the whole period again on `recover`.
+- A rollback that has put the previous file back is finished even if that agent
+  does not report health: the updater reports the failure and removes the
+  journal, so that a later release can be applied. `updater apply` therefore returns
   after the stable period.
 - The updater does not update itself (component `updater` is refused).
