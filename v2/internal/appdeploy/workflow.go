@@ -29,6 +29,7 @@ type rawWorkflow struct {
 type rawJob struct {
 	Name  string    `yaml:"name"`
 	Needs []string  `yaml:"needs"`
+	When  yaml.Node `yaml:"when"`
 	Steps []rawStep `yaml:"steps"`
 }
 
@@ -41,10 +42,13 @@ type rawStep struct {
 	Retries      yaml.Node      `yaml:"retries"`
 	RetryDelay   string         `yaml:"retry_delay"`
 	Timeout      string         `yaml:"timeout"`
+	When         yaml.Node      `yaml:"when"`
+	ForEach      yaml.Node      `yaml:"for_each"`
 }
 
 // loadWorkflow reads the workflow text, renders every field but the steps'
-// with, which is rendered just before its step runs, and checks the result.
+// with and the when fields, which are rendered just before they are used, and
+// checks the result.
 func (e *engine) loadWorkflow(data string) (*Workflow, error) {
 	var raw rawWorkflow
 	if err := strictYAML([]byte(data), &raw); err != nil {
@@ -67,7 +71,7 @@ func (e *engine) loadWorkflow(data string) (*Workflow, error) {
 		}
 		out, err := e.render.Render(s, ctx)
 		if err != nil {
-			return "", fmt.Errorf("appdeploy: workflow: %s: %w (steps and secrets are only available in a step's with)", what, err)
+			return "", fmt.Errorf("appdeploy: workflow: %s: %w (steps, secrets and item are not available here)", what, err)
 		}
 		return out, nil
 	}
@@ -113,6 +117,9 @@ func (e *engine) loadWorkflow(data string) (*Workflow, error) {
 				return nil, err
 			}
 		}
+		if j.When, err = e.loadWhen(rj.When); err != nil {
+			return nil, fmt.Errorf("appdeploy: workflow: job %q: when: %w", j.Name, err)
+		}
 		for _, rs := range rj.Steps {
 			s := Step{Uses: rs.Uses, With: rs.With, Output: rs.Output}
 			if err := fixed("uses", rs.Uses); err != nil {
@@ -143,6 +150,12 @@ func (e *engine) loadWorkflow(data string) (*Workflow, error) {
 			})
 			if err != nil {
 				return nil, err
+			}
+			if s.When, err = e.loadWhen(rs.When); err != nil {
+				return nil, fmt.Errorf("appdeploy: workflow: step %q: when: %w", s.Name, err)
+			}
+			if s.ForEach, err = e.loadForEach(rs.ForEach); err != nil {
+				return nil, fmt.Errorf("appdeploy: workflow: step %q: for_each: %w", s.Name, err)
 			}
 			if err := e.checkWith(rs.With, true); err != nil {
 				return nil, fmt.Errorf("appdeploy: workflow: step %q: with: %w", s.Name, err)

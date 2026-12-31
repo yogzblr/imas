@@ -54,16 +54,17 @@ which has the whole file rendered before it is parsed.
 - **The file must be YAML as written.** A value that starts with a template is
   quoted (`path: "{{ params.dir }}"`). A block tag (`{% if %}`, `{% for %}`)
   works inside one string; it cannot surround lines of the file, so jobs and
-  steps cannot be made conditional or repeated that way. A `list` parameter
-  cannot be spliced into a list field (`{{ }}` produces text).
+  steps are made conditional with `when` and repeated with `for_each` (below).
+  A `list` parameter cannot be spliced into a list field (`{{ }}` produces
+  text).
 - A step's `with` is rendered just before the step runs, with `params`,
   `steps`, `manifest_dir` and `env`. A key of a map below a field may be a
   template; a field's name may not, and two keys that render to the same text
   fail the step.
 - `name` (workflow, job, step), `retries`, `ignore_errors`, `retry_delay` and
   `timeout` may be templates of `params`, `manifest_dir` and `env`. They are
-  rendered once before anything runs. **Secrets and `steps` are not available
-  there**, since names are logged and reported.
+  rendered once before anything runs. **Secrets, `steps` and `item` are not
+  available there**, since names are logged and reported.
 - `uses`, `needs` and `output` may not be templates: they say what runs and in
   which order.
 - A template in a `with` that does not parse, or a block tag that uses `steps`,
@@ -86,6 +87,50 @@ which has the whole file rendered before it is parsed.
 - `indent(n)` indents every non-empty line (the Helm behaviour, not Jinja's
   skip-the-first-line); `nindent(n)` starts with a newline. `trim` removes all
   surrounding white space.
+
+## when and for_each
+
+**Extension** of `BUILD.md`. Neither can add a job, a step or a field.
+
+`when`, on a job or a step, is `true`, `false`, or a template that renders to
+one of them (any case). A bare expression (`when: params.on`) is refused. What
+it renders is only compared with the two words; it is never read again. It sees
+`params` (secrets too), `steps`, `manifest_dir`, `env` and, on a `for_each`
+step, `item`. A job's is read when the job would start; a step's just before the
+step, once per item. A `when` that cannot be rendered or gives anything else
+fails the job, **even with `ignore_errors`**, and its error does not quote what
+was rendered.
+
+`for_each`, on a step, names a list, written without delimiters:
+`params.<name>` (declared as `list`) or `steps.<output>[.<field>...]` (a number
+indexes a list). The output must be set by an earlier step of the same job or
+by a job of an earlier layer. The step runs once per item, in order, one at a
+time, with the item as `item` in its `with`, its `when` and the files its
+`template` action renders. `retries` and `timeout` apply to each item. A
+failure stops the remaining items unless `ignore_errors` is set. `item` is a
+value like a parameter: nothing in it is read as YAML or as a template, so
+quote it in a command as you would a parameter. `uses`, `output` and the step's
+other fields are the same for every item, and every run is held to the
+allowlist. A list that is missing, is not a list or has more than 1000 items
+(or takes the run past 10,000 steps) fails the job, even with `ignore_errors`.
+
+The output of a `for_each` step is a list with one entry per item that ran, in
+order, so it is shorter than the input when `when` skips items, and it is `[]`
+when the input is empty or every item is skipped.
+
+**A skipped step's output is not set.** It is not `""` or null, so that a
+command is not run with a hole in it. A `with` or `when` that uses it fails like
+any undefined value; write `steps.<key> is defined`, `'<key>' in steps` or
+`| default(...)` where it may be absent. A `for_each` over it is skipped too,
+and its own output is not set either. (A list or map written inside a template,
+`[steps.x]`, does not fail on an unset value: gonja puts in an empty or
+`Undefined` entry.)
+
+**A skipped job's dependents are skipped**, and theirs, and their `when` is not
+read. A job is skipped when its `when` is false or a job it needs was skipped.
+A job whose `when` holds but whose steps were all skipped is **not** skipped:
+its dependents run. So to make work optional without stopping what comes after
+it, put `when` on the steps, not on the job. Skipping is not a failure.
 
 ## Actions
 
@@ -130,10 +175,14 @@ which has the whole file rendered before it is parsed.
 ## Result
 
 `output` is `{"workflow","mode","layers","steps","outputs"}`. Besides
-`succeeded`, `failed` and `ignored`, a step's status can be `skipped` (a
-failure or cancel came first), `cancelled` and, in plan mode, `planned`. A step
-row has `retries` and, in plan mode, `plan`. `outputs` holds each output key's
-stdout; the oldest is dropped first when the whole is over 1 MiB and
+`succeeded`, `failed` and `ignored`, a step's status can be `skipped`,
+`cancelled` and, in plan mode, `planned`. A `skipped` row has a `reason` when
+`when` or `for_each` skipped it (its own, its job's, or a needed job's) and none
+when a failure or cancel came first. A `for_each` step has one row per item,
+with `index` (from 0), and logs and errors call it `name[index]`; until its list
+is read, or if it has no items, it has one row without `index`. A step row has
+`retries` and, in plan mode, `plan`, `reason` and `item`. `outputs` holds each output key's
+stdout (for a `for_each` step, a list of them); the oldest is dropped first when the whole is over 1 MiB and
 `truncated` is set. The job's exit code is 1 and `error` names the first
 failing job and step when any step failed.
 
@@ -144,6 +193,16 @@ of a bundle that uses only them lists layers, jobs, steps and retries and
 nothing more. A step whose `with` needs an output of an earlier step is listed
 with a note. Stream E's `helm` and `kube-apply` show diffs through `Planner`.
 The mode, bundle, allowlist and `with` checks run exactly as in run mode.
+
+A `when` that does not use `steps` is decided as in a run, and a false one shows
+`skipped` with its `reason`; a skipped step with an output says the output is
+not set, and dependents of a skipped job show `needs job "X", which was
+skipped`. A `for_each` over a parameter is listed once per item, with the item
+(masked, cut at 200 bytes) in `item`. What depends on an output is `planned`
+with a `reason` that says so: a `when` that uses `steps`, what follows from it,
+and a `for_each` over an output, which is one row. A template that reads
+`steps` is never rendered in a plan, not even to test whether an output is
+defined.
 
 ## Allowlist
 
