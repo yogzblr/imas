@@ -679,6 +679,8 @@ BUILD.md gives the manifest fields but not its framing. Choices:
 - The staged binary is hashed again after the lock wait, and what is copied into
   place must have the manifest's SHA-256.
 - Health: record version == manifest version and `time` after the start call.
+  The agent retries for 3 s to put a record in place, and keeps running if it
+  cannot; the next write is 10 s later.
 - Commit: after that first record the updater releases the agent lock and
   watches the new agent for the stable period (`stable_period_seconds` in
   `updater.json`, default 300). If the service stops, the agent restarts (another

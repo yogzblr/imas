@@ -17,6 +17,11 @@ type Record struct {
 	Time    time.Time `json:"time"`
 }
 
+// renameFor is how long Write keeps trying to put a record in place. Windows
+// refuses to rename over a file that another process has open, as the updater
+// or a virus scanner does for a moment.
+const renameFor = 3 * time.Second
+
 // Write replaces the file atomically.
 func Write(path string, r Record) error {
 	data, err := json.Marshal(r)
@@ -35,7 +40,11 @@ func Write(path string, r Record) error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), path)
+	for deadline := time.Now().Add(renameFor); ; time.Sleep(20 * time.Millisecond) {
+		if err = os.Rename(f.Name(), path); err == nil || time.Now().After(deadline) {
+			return err
+		}
+	}
 }
 
 func Read(path string) (Record, error) {
