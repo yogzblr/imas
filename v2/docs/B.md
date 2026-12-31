@@ -163,6 +163,8 @@ dual-stack socket is under `tcp6`/`udp6` only.
   (`System32\WindowsPowerShell\v1.0`, `-NoProfile -NonInteractive`, a fixed
   script that is given no names): `Get-WindowsFeature` on a server,
   `Win32_OptionalFeature` on a client. `Get-WindowsFeature` needs elevation.
+- The query is slow: about 10 s on the CI runner. Give a job with
+  `windows-feature` at least 120 s.
 - A feature waiting for a restart fails both `installed: true` and `false`.
 - **Not tested: the client edition path** (the CI runner is Windows Server).
   Only its parsing is, against made up output.

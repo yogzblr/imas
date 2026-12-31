@@ -191,8 +191,10 @@ func TestBGossWindowsChecks(t *testing.T) {
 		"open":   {"port:\n        tcp:" + port + ":\n          listening: true\n", "succeeded", ""},
 		"closed": {"port:\n        tcp:" + port + ":\n          listening: false\n", "failed", "validation failed"},
 		"mount":  {"mount:\n        /:\n          exists: true\n", "failed", "not supported on windows"},
+		// PowerShell, started with the executor's reduced environment.
+		"feature": {"windows-feature:\n        PowerShell:\n          installed: true\n", "succeeded", ""},
 	} {
-		spec := e.Write(name+".yaml", "type: action\ntimeout_seconds: 60\npayload:\n  action: goss\n  with:\n    gossfile: |\n      "+c.gossfile)
+		spec := e.Write(name+".yaml", "type: action\ntimeout_seconds: 120\npayload:\n  action: goss\n  with:\n    gossfile: |\n      "+c.gossfile)
 		record, _ := e.Job("-spec", spec)
 		res, _ := e.Deliver(record)
 		if res == nil || res.Status != c.status || !strings.Contains(res.Body.Error, c.say) {
