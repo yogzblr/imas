@@ -40,6 +40,13 @@ type StepReport struct {
 	Attempts   int    `json:"attempts"`
 	DurationMS int64  `json:"duration_ms"`
 	Error      string `json:"error"`
+	// Reason says why a step was skipped, or in plan mode why it may be. It
+	// is empty for a step that was not reached.
+	Reason string `json:"reason,omitempty"`
+	// Index is the item's position, from 0, in a step with for_each.
+	Index *int `json:"index,omitempty"`
+	// Item is that item, in plan mode.
+	Item string `json:"item,omitempty"`
 	// Retries is the number of retries the step allows; plan mode shows it.
 	Retries int `json:"retries,omitempty"`
 	// Plan is what the step would change, in plan mode.
@@ -90,10 +97,17 @@ type engine struct {
 	reg      registry.Env
 	rootDir  *os.Root
 
-	mu      sync.Mutex
-	steps   map[string]any // outputs as templates see them
-	rep     *Report
-	rows    map[[2]string]int
+	mu    sync.Mutex
+	steps map[string]any // outputs as templates see them
+	rep   *Report
+	// rows holds each step's report rows: one, or one per item. They are
+	// put into the report, in the order of order, when the walk ends.
+	rows  map[stepKey][]StepReport
+	order []stepKey
+	// total counts rows, to bound what for_each adds.
+	total int
+	// skipped holds the jobs that were skipped.
+	skipped map[string]bool
 	secrets []string
 }
 
@@ -104,7 +118,7 @@ func Execute(ctx context.Context, dir string, o Options) (*Report, error) {
 	if o.Mask == nil {
 		o.Mask = &secret.Masker{}
 	}
-	e := &engine{o: o, dir: dir, rows: map[[2]string]int{}, steps: map[string]any{}}
+	e := &engine{o: o, dir: dir, rows: map[stepKey][]StepReport{}, steps: map[string]any{}, skipped: map[string]bool{}}
 	// The bundle directory must not stay open on any path: Windows cannot
 	// remove a directory that has an open handle.
 	defer func() {
@@ -185,10 +199,11 @@ func (e *engine) readBundleFile(name string) ([]byte, error) {
 }
 
 // context builds what templates see. steps is nil before the workflow runs.
+// The values are copies.
 func (e *engine) context(steps map[string]any) map[string]any {
 	params := make(map[string]any, len(e.params))
 	for k, v := range e.params {
-		params[k] = v
+		params[k] = clone(v)
 	}
 	env := make(map[string]any, len(e.env))
 	for k, v := range e.env {
@@ -217,6 +232,9 @@ func (e *engine) checkSteps() error {
 	return nil
 }
 
+// stepKey names a step: job and step name.
+type stepKey [2]string
+
 func (e *engine) newReport() {
 	e.rep = &Report{Workflow: e.name, Mode: e.o.Mode, Outputs: map[string]any{}}
 	for _, layer := range e.layers {
@@ -224,19 +242,102 @@ func (e *engine) newReport() {
 		for i, j := range layer {
 			names[i] = j.Name
 			for _, s := range j.Steps {
-				e.rows[[2]string{j.Name, s.Name}] = len(e.rep.Steps)
-				e.rep.Steps = append(e.rep.Steps, StepReport{Job: j.Name, Step: s.Name, Uses: s.Uses, Status: stSkipped, Retries: s.Retries})
+				k := stepKey{j.Name, s.Name}
+				e.order = append(e.order, k)
+				e.rows[k] = []StepReport{{Job: j.Name, Step: s.Name, Uses: s.Uses, Status: stSkipped, Retries: s.Retries}}
+				e.total++
 			}
 		}
 		e.rep.Layers = append(e.rep.Layers, names)
 	}
 }
 
-func (e *engine) set(j *Job, s *Step, f func(*StepReport)) {
+// finish puts the rows into the report.
+func (e *engine) finish() *Report {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	f(&e.rep.Steps[e.rows[[2]string{j.Name, s.Name}]])
+	e.rep.Steps = nil
+	for _, k := range e.order {
+		e.rep.Steps = append(e.rep.Steps, e.rows[k]...)
+	}
+	return e.rep
 }
+
+// set changes row i of a step.
+func (e *engine) set(j *Job, s *Step, i int, f func(*StepReport)) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	f(&e.rows[stepKey{j.Name, s.Name}][i])
+}
+
+// expand turns a step's one row into one per item, all not yet reached.
+func (e *engine) expand(j *Job, s *Step, n int) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.total+n-1 > maxSteps {
+		return errors.New("for_each: too many steps")
+	}
+	e.total += n - 1
+	k := stepKey{j.Name, s.Name}
+	rows := make([]StepReport, n)
+	for i := range rows {
+		rows[i] = e.rows[k][0]
+		rows[i].Index = &i
+	}
+	e.rows[k] = rows
+	return nil
+}
+
+// skipStep marks a row skipped by a condition, and logs it.
+func (e *engine) skipStep(j *Job, s *Step, i int, reason string) {
+	var label string
+	e.set(j, s, i, func(r *StepReport) {
+		r.Status, r.Reason = stSkipped, reason
+		label = stepLabel(s.Name, r.Index)
+	})
+	e.o.Log.Log(joblog.Event{Scope: joblog.ScopeStep, Phase: joblog.Skipped, Job: j.Name, Step: label, Uses: s.Uses})
+}
+
+// stepLabel names one run of a step in logs and errors.
+func stepLabel(name string, index *int) string {
+	if index == nil {
+		return name
+	}
+	return fmt.Sprintf("%s[%d]", name, *index)
+}
+
+// skippedNeed returns a job that j needs and that was skipped, or "".
+func (e *engine) skippedNeed(j *Job) string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, n := range j.Needs {
+		if e.skipped[n] {
+			return n
+		}
+	}
+	return ""
+}
+
+// skipJob marks a job and all its steps skipped.
+func (e *engine) skipJob(j *Job, reason string) {
+	e.mu.Lock()
+	e.skipped[j.Name] = true
+	for _, s := range j.Steps {
+		e.rows[stepKey{j.Name, s.Name}][0].Reason = reason
+	}
+	e.mu.Unlock()
+	e.o.Log.Log(joblog.Event{Scope: joblog.ScopeJob, Phase: joblog.Skipped, Job: j.Name})
+}
+
+// needReason and jobWhenFalse are why a job's steps are skipped.
+func needReason(job string) string { return fmt.Sprintf("needs job %q, which was skipped", job) }
+
+const (
+	jobWhenFalse  = "the job's when is false"
+	whenFalse     = "when is false"
+	emptyList     = "the for_each list is empty"
+	unsetListText = "for_each: steps.%s is not set, because its step was skipped"
+)
 
 func (e *engine) run(ctx context.Context) (*Report, error) {
 	e.newReport()
@@ -272,13 +373,28 @@ func (e *engine) run(ctx context.Context) (*Report, error) {
 		phase = joblog.Failed
 	}
 	e.o.Log.Log(joblog.Event{Scope: joblog.ScopeRun, Phase: phase, Duration: time.Since(start), Err: runErr})
-	return e.rep, runErr
+	return e.finish(), runErr
 }
 
 func (e *engine) runJob(ctx context.Context, j *Job) error {
+	if ctx.Err() != nil {
+		return errors.New("appdeploy: cancelled")
+	}
+	// A job runs only if every job it needs did, then only if its when holds.
+	if n := e.skippedNeed(j); n != "" {
+		e.skipJob(j, needReason(n))
+		return nil
+	}
+	ok, err := e.when(j.When, nil)
+	if err != nil {
+		return e.fail(j, &j.Steps[0], 0, 0, 0, fmt.Errorf("the job's %w", err))
+	}
+	if !ok {
+		e.skipJob(j, jobWhenFalse)
+		return nil
+	}
 	start := time.Now()
 	e.o.Log.Log(joblog.Event{Scope: joblog.ScopeJob, Phase: joblog.Started, Job: j.Name})
-	var err error
 	for i := range j.Steps {
 		if err = ctx.Err(); err != nil {
 			err = errors.New("appdeploy: cancelled")
@@ -296,27 +412,81 @@ func (e *engine) runJob(ctx context.Context, j *Job) error {
 	return err
 }
 
-// sleep waits for d or the end of ctx.
-func sleep(ctx context.Context, d time.Duration) error {
-	if d <= 0 {
-		return ctx.Err()
+// runStep runs a step: once, or once per item of its for_each, in order. An
+// error from when or for_each fails the job even with ignore_errors, which is
+// about the action: neither says that the step should be passed over.
+func (e *engine) runStep(ctx context.Context, j *Job, s *Step) error {
+	if s.ForEach == "" {
+		ok, err := e.when(s.When, nil)
+		if err != nil {
+			return e.fail(j, s, 0, 0, 0, err)
+		}
+		if !ok {
+			e.skipStep(j, s, 0, whenFalse)
+			return nil
+		}
+		stdout, stored, err := e.runOnce(ctx, j, s, 0, nil)
+		if stored && s.Output != "" {
+			e.store(s.Output, stdout)
+		}
+		return err
 	}
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-t.C:
+
+	list, unset, err := e.items(s.ForEach)
+	if err != nil {
+		return e.fail(j, s, 0, 0, 0, err)
+	}
+	if unset != "" {
+		e.skipStep(j, s, 0, fmt.Sprintf(unsetListText, unset))
 		return nil
-	case <-ctx.Done():
-		return ctx.Err()
 	}
+	var outputs []string
+	if len(list) == 0 {
+		e.skipStep(j, s, 0, emptyList)
+	} else if err := e.expand(j, s, len(list)); err != nil {
+		return e.fail(j, s, 0, 0, 0, err)
+	}
+	for i, v := range list {
+		if ctx.Err() != nil {
+			return errors.New("appdeploy: cancelled")
+		}
+		item := map[string]any{"item": v}
+		ok, err := e.when(s.When, item)
+		if err != nil {
+			return e.fail(j, s, i, 0, 0, err)
+		}
+		if !ok {
+			e.skipStep(j, s, i, whenFalse)
+			continue
+		}
+		stdout, stored, err := e.runOnce(ctx, j, s, i, item)
+		if err != nil {
+			return err
+		}
+		if stored {
+			outputs = append(outputs, stdout)
+		}
+	}
+	// The output is a list, one entry per item that ran, even if none did.
+	if s.Output != "" {
+		e.storeList(s.Output, outputs)
+	}
+	return nil
 }
 
-func (e *engine) runStep(ctx context.Context, j *Job, s *Step) error {
+// runOnce runs the action of a step, with its retries, and reports row i. It
+// returns the output and whether the step has one.
+func (e *engine) runOnce(ctx context.Context, j *Job, s *Step, i int, item map[string]any) (string, bool, error) {
+	// Every run of a step is held to the allowlist.
 	a, err := registry.Get(s.Uses, e.o.Allowed)
 	if err != nil {
-		return e.fail(j, s, 0, 0, err)
+		return "", false, e.fail(j, s, i, 0, 0, err)
 	}
-	ev := joblog.Event{Scope: joblog.ScopeStep, Job: j.Name, Step: s.Name, Uses: s.Uses}
+	var index *int
+	if item != nil {
+		index = &i
+	}
+	ev := joblog.Event{Scope: joblog.ScopeStep, Job: j.Name, Step: stepLabel(s.Name, index), Uses: s.Uses}
 	started := ev
 	started.Phase = joblog.Started
 	e.o.Log.Log(started)
@@ -326,13 +496,13 @@ func (e *engine) runStep(ctx context.Context, j *Job, s *Step) error {
 	attempts := 0
 	for {
 		attempts++
-		with, rerr := e.renderWith(s)
+		with, rerr := e.renderWith(s, item)
 		if rerr == nil {
 			actx, cancel := ctx, context.CancelFunc(func() {})
 			if s.timeout > 0 {
 				actx, cancel = context.WithTimeout(ctx, s.timeout)
 			}
-			out, err = a.Run(localact.WithRendering(actx, e.rendering()), e.reg, with)
+			out, err = a.Run(localact.WithRendering(actx, e.rendering(item)), e.reg, with)
 			timedOut := actx.Err() != nil && ctx.Err() == nil
 			cancel()
 			if err != nil && timedOut {
@@ -355,31 +525,44 @@ func (e *engine) runStep(ctx context.Context, j *Job, s *Step) error {
 		}
 	}
 	took := time.Since(begin)
-	if s.Output != "" && (err == nil || s.IgnoreErrors) {
-		e.store(s.Output, out.Stdout)
-	}
+	stored := err == nil || s.IgnoreErrors
 	if err == nil {
-		e.set(j, s, func(r *StepReport) { r.Status, r.Attempts, r.DurationMS = stSucceeded, attempts, took.Milliseconds() })
+		e.set(j, s, i, func(r *StepReport) { r.Status, r.Attempts, r.DurationMS = stSucceeded, attempts, took.Milliseconds() })
 		done := ev
 		done.Phase, done.Try, done.Duration = joblog.Completed, attempts, took
 		e.o.Log.Log(done)
-		return nil
+		return out.Stdout, stored, nil
 	}
 	if ctx.Err() != nil {
-		e.set(j, s, func(r *StepReport) { r.Status, r.Attempts, r.DurationMS = stCancelled, attempts, took.Milliseconds() })
-		return errors.New("appdeploy: cancelled")
+		e.set(j, s, i, func(r *StepReport) { r.Status, r.Attempts, r.DurationMS = stCancelled, attempts, took.Milliseconds() })
+		return out.Stdout, stored, errors.New("appdeploy: cancelled")
 	}
 	if s.IgnoreErrors {
 		msg := e.errText(s, err)
-		e.set(j, s, func(r *StepReport) {
+		e.set(j, s, i, func(r *StepReport) {
 			r.Status, r.Attempts, r.DurationMS, r.Error = stIgnored, attempts, took.Milliseconds(), msg
 		})
 		ign := ev
 		ign.Phase, ign.Try, ign.Duration, ign.Err = joblog.Ignored, attempts, took, errors.New(msg)
 		e.o.Log.Log(ign)
-		return nil
+		return out.Stdout, stored, nil
 	}
-	return e.fail(j, s, attempts, took, err)
+	return out.Stdout, false, e.fail(j, s, i, attempts, took, err)
+}
+
+// sleep waits for d or the end of ctx.
+func sleep(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // maxErrText bounds an error's text. It is applied to masked text only.
@@ -401,27 +584,23 @@ func (e *engine) errText(s *Step, err error) string {
 	return "appdeploy: " + s.Uses + ": " + msg
 }
 
-func (e *engine) fail(j *Job, s *Step, attempts int, took time.Duration, err error) error {
+func (e *engine) fail(j *Job, s *Step, i, attempts int, took time.Duration, err error) error {
 	msg := e.errText(s, err)
-	e.set(j, s, func(r *StepReport) {
+	var label string
+	e.set(j, s, i, func(r *StepReport) {
 		r.Status, r.Attempts, r.DurationMS, r.Error = stFailed, attempts, took.Milliseconds(), msg
+		label = stepLabel(s.Name, r.Index)
 	})
-	f := joblog.Event{Scope: joblog.ScopeStep, Phase: joblog.Failed, Job: j.Name, Step: s.Name, Uses: s.Uses, Try: attempts, Duration: took, Err: errors.New(msg)}
+	f := joblog.Event{Scope: joblog.ScopeStep, Phase: joblog.Failed, Job: j.Name, Step: label, Uses: s.Uses, Try: attempts, Duration: took, Err: errors.New(msg)}
 	e.o.Log.Log(f)
-	return fmt.Errorf("job %q: step %q: %s", j.Name, s.Name, msg)
+	return fmt.Errorf("job %q: step %q: %s", j.Name, label, msg)
 }
 
 // store records a step output. JSON objects and arrays are parsed so that
 // steps.<key>.<field> works; anything else stays text. It is data: no later
 // pass renders it.
 func (e *engine) store(key, stdout string) {
-	var v any = stdout
-	if t := strings.TrimSpace(stdout); strings.HasPrefix(t, "{") || strings.HasPrefix(t, "[") {
-		var parsed any
-		if tmpl.UnmarshalJSON([]byte(t), &parsed) == nil {
-			v = parsed
-		}
-	}
+	v := parseOutput(stdout)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.steps[key] = v
@@ -429,15 +608,43 @@ func (e *engine) store(key, stdout string) {
 	e.rep.order = append(e.rep.order, key)
 }
 
+// storeList records the output of a step with for_each.
+func (e *engine) storeList(key string, stdouts []string) {
+	values, shown := make([]any, len(stdouts)), make([]string, len(stdouts))
+	for i, s := range stdouts {
+		values[i], shown[i] = parseOutput(s), e.o.Mask.String(s)
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.steps[key] = values
+	e.rep.Outputs[key] = shown
+	e.rep.order = append(e.rep.order, key)
+}
+
+func parseOutput(stdout string) any {
+	var v any = stdout
+	if t := strings.TrimSpace(stdout); strings.HasPrefix(t, "{") || strings.HasPrefix(t, "[") {
+		var parsed any
+		if tmpl.UnmarshalJSON([]byte(t), &parsed) == nil {
+			v = parsed
+		}
+	}
+	return v
+}
+
 func (e *engine) snapshot() map[string]any {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return maps.Clone(e.steps)
+	return clone(e.steps).(map[string]any)
 }
 
 // renderWith renders every string in a step's with, with the outputs so far.
-func (e *engine) renderWith(s *Step) (map[string]any, error) {
+// item holds "item" in a repeated step and is empty otherwise.
+func (e *engine) renderWith(s *Step, item map[string]any) (map[string]any, error) {
 	ctx := e.context(e.snapshot())
+	for k, v := range item {
+		ctx[k] = clone(v)
+	}
 	r := e.render
 	if powerShellStep(s.Uses, runtime.GOOS) {
 		r = e.renderPS
@@ -508,9 +715,12 @@ func (r *Report) Marshal(limit int) (data []byte, truncated bool, err error) {
 
 // rendering is what the template action renders files with: the workflow's
 // delimiters and filters, the same context as a step's with, and vars.
-func (e *engine) rendering() localact.Rendering {
+func (e *engine) rendering(item map[string]any) localact.Rendering {
 	return localact.Rendering{Render: func(text string, vars map[string]any) (string, error) {
 		ctx := e.context(e.snapshot())
+		for k, v := range item {
+			ctx[k] = clone(v)
+		}
 		if vars == nil {
 			vars = map[string]any{}
 		}

@@ -26,6 +26,7 @@ const (
 	Retry     = "retry"
 	Ignored   = "ignored"
 	Refused   = "refused"
+	Skipped   = "skipped"
 )
 
 // Event is one log line. Every field is a name, a count or an error.

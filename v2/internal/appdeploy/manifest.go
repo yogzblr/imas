@@ -239,7 +239,9 @@ type Workflow struct {
 type Job struct {
 	Name  string   `yaml:"name"`
 	Needs []string `yaml:"needs"`
-	Steps []Step   `yaml:"steps"`
+	// When is a template that says whether the job runs; empty means it does.
+	When  string `yaml:"when"`
+	Steps []Step `yaml:"steps"`
 }
 
 // Step is one action call.
@@ -252,6 +254,11 @@ type Step struct {
 	Retries      int            `yaml:"retries"`
 	RetryDelay   string         `yaml:"retry_delay"`
 	Timeout      string         `yaml:"timeout"`
+	// When is a template that says whether the step runs, for each item if
+	// the step has a ForEach.
+	When string `yaml:"when"`
+	// ForEach names the list the step is repeated over.
+	ForEach string `yaml:"for_each"`
 
 	retryDelay time.Duration
 	timeout    time.Duration
@@ -333,8 +340,11 @@ func (w *Workflow) check() error {
 			}
 		}
 	}
-	_, err := w.Layers()
-	return err
+	layers, err := w.Layers()
+	if err != nil {
+		return err
+	}
+	return checkForEach(layers)
 }
 
 func parseDuration(s string) (time.Duration, error) {
