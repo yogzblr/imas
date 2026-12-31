@@ -21,7 +21,8 @@ Specs: `examples/B/`. Tests of the packages (no agent needed, works on Windows):
     # SQL Server and MySQL run when IMAS_TEST_MSSQL_DSN / IMAS_TEST_MYSQL_DSN are set.
 
 CI: `.github/workflows/v2-B.yml` runs the three packages on Linux (with `-race`)
-and Windows, with real PostgreSQL on both, and the Linux end-to-end tests
+and Windows, with real PostgreSQL on both (on pull requests into `v2-agent` and
+`main`), and the Linux end-to-end tests
 (`e2e/B_actions_test.go`).
 
 ## http
@@ -84,22 +85,90 @@ A gossfile can run commands and read files and the environment (`.Env`,
 
 goss treats Windows as alpha. Tested on `windows-latest` in CI
 (`TestResourceTypes`, run on each push): **file, command, addr, http, dns,
-process, user, group, interface, matching**. Notes:
+process, user, group, interface, matching**, unchanged from goss. Notes:
 
 - `process` names include `.exe` on Windows (`name.exe`).
-- **`port`, `package`, `service`, `mount` and `kernel-param` are refused on
-  Windows** with "resource type is not supported on windows". goss finds no
-  listening port there (it reads `/proc`), so `listening: false` would pass for
-  an open port. A resource type pulled in with `gossfile:` is not checked.
+- **`mount` and `kernel-param` are refused** with "resource type is not
+  supported on windows", in included files too.
 - `command` runs under `cmd /c` on Windows.
 - In YAML, write Windows paths in single quotes: in double quotes `\U` is an
   escape and the file does not parse.
+- A `gossfile:` include is relative to the directory the gossfile is written
+  to; a path with a drive letter does not work (as before).
 - Not tested on Windows: `file` options other than `exists`, `filetype` and
   `contains`; `command` with `stderr`; `http` with headers or authentication;
   `dns` with `addrs` or `server`.
 - Only one validation runs at a time (goss keeps its template filter in a
   package variable). A validation cut off by the job deadline is abandoned, not
   stopped; the executor child exits with it.
+
+#### Checks the agent runs itself
+
+goss's `service`, `package` and `port` do not work on Windows, and it has no
+registry or feature type, so on Windows the agent loads the gossfile (with
+goss's template filter and types, `gossfile:` includes merged as goss does) and
+runs these itself. The report and summary are goss's. All of them only read.
+
+A check that cannot be read (access denied, query failed, unknown name, job
+deadline) fails with the reason, whatever it asserts.
+
+**service** (Service Control Manager, by service name, not display name):
+`running`; `enabled`, which is a start type of automatic (delayed or not), or
+boot or system for a driver. A service that does not exist is not running and
+not enabled, so **a misspelt name passes `running: false`**. A trigger-start
+service is not enabled. `runlevels` is refused.
+
+**package** (`Uninstall` keys under HKLM, 64-bit and 32-bit views):
+`installed`, `versions` (`DisplayVersion`), matched on the whole `DisplayName`,
+ignoring case. **Per-user installs are not listed**, nor are Store apps.
+Entries hidden from "Apps & features" are. If any entry cannot be read,
+`installed` is true for a match it did find, and otherwise fails; `versions`
+fails.
+
+**port** (`GetExtendedTcpTable`, `GetExtendedUdpTable`): `listening`, `ip`, for
+`tcp:`, `tcp6:`, `udp:`, `udp6:` (a bare number is `tcp:`). As on Linux, a
+dual-stack socket is under `tcp6`/`udp6` only.
+
+**registry**:
+
+    registry:
+      'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion':
+        exists: true
+        values:
+          ProductName:
+            type: REG_SZ
+            data: Windows Server 2022 Standard
+
+- Keys start with `HKLM`, `HKCR`, `HKU` or `HKCC` (or the long names). `HKCU`
+  is refused: it is the agent account's own hive. `HKCR` includes that
+  account's per-user classes, as Windows merges them.
+- `view: 32` reads the 32-bit view; the default is 64.
+- Each value takes `exists`, `type` and `data`, at least one. `''` names the
+  default value. `data` is a string (`REG_SZ`, `REG_EXPAND_SZ`, not expanded),
+  a list (`REG_MULTI_SZ`), a number (`REG_DWORD`, `REG_QWORD`) or lower case
+  hex (other types). A missing value fails `type` and `data`, negated too.
+- Data is read into the report only for values with `data`. **It is masked only
+  where it holds a value passed in `vars`** (four characters or more); name no
+  value whose data is a secret the job does not already hold.
+
+**windows-feature**:
+
+    windows-feature:
+      Web-Server:
+        installed: true
+
+- Server editions take the names `Get-WindowsFeature` uses; client editions
+  take optional-feature names (`IIS-WebServerRole`). Names ignore case.
+- All features are listed once per run by Windows PowerShell
+  (`System32\WindowsPowerShell\v1.0`, `-NoProfile -NonInteractive`, a fixed
+  script that is given no names): `Get-WindowsFeature` on a server,
+  `Win32_OptionalFeature` on a client. `Get-WindowsFeature` needs elevation.
+- A feature waiting for a restart fails both `installed: true` and `false`.
+- **Not tested: the client edition path** (the CI runner is Windows Server).
+  Only its parsing is, against made up output.
+
+Also not tested: ARM64; a Windows Server with features pending a restart; a
+non-elevated agent.
 
 ## For stream I to prove
 
@@ -112,8 +181,8 @@ build constraint and add Windows platform helpers):
    `TestBHTTPSecretsStayOut`).
 2. `run_sql` against the runner's PostgreSQL: a query, a failure whose error and
    log hold no password (`TestBRunSQL`).
-3. `goss`: a passing and a failing file, and the refusal of `port` on Windows
-   (`TestBGoss` with Windows paths).
+3. `goss`: a passing and a failing file (`TestBGoss` with Windows paths).
+   `port` and the `mount` refusal on Windows: `TestBGossWindowsChecks`.
 4. Allowlist: `http`, `goss`, `run_sql` refused when not allowed
    (`TestBAllowlist`).
 5. Timeout and cancel of a `goss` command and of a `run_sql` statement leave no

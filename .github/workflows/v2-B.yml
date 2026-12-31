@@ -9,7 +9,7 @@ on:
     branches: ["v2/B", "claude/stream-b-**"]
     paths: ["v2/internal/actions/**", "v2/e2e/B_*", ".github/workflows/v2-B.yml"]
   pull_request:
-    branches: [v2-agent]
+    branches: [main, v2-agent]
     paths: ["v2/internal/actions/**", "v2/e2e/B_*", ".github/workflows/v2-B.yml"]
 
 permissions:
