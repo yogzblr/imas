@@ -1,0 +1,12 @@
+# Windows Server: windows-feature takes the names Get-WindowsFeature uses. On a
+# client edition it takes optional-feature names (IIS-WebServerRole), so these
+# fail there as unknown.
+type: action
+timeout_seconds: 120
+payload:
+  action: goss
+  with:
+    gossfile: |
+      windows-feature:
+        PowerShell:
+          installed: true

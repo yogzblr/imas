@@ -1,4 +1,6 @@
-# Windows: see v2/docs/B.md for the goss resource types tested there.
+# Windows: see v2/docs/B.md for the goss resource types and the two the agent
+# adds. windows-feature names differ between server and client editions; it has
+# its own example, goss-windows-server.yaml.
 type: action
 timeout_seconds: 120
 payload:
@@ -12,5 +14,22 @@ payload:
         ver:
           exec: ver
           exit-status: 0
+      service:
+        EventLog:
+          running: true
+          enabled: true
+      package:
+        imas example package that is not installed:
+          installed: false
+      port:
+        tcp:135:
+          listening: true
+      registry:
+        'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion':
+          exists: true
+          values:
+            CurrentMajorVersionNumber:
+              type: REG_DWORD
+              data: {ge: 10}
     vars:
       root: 'C:\Windows'

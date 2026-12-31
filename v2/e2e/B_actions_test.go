@@ -4,10 +4,12 @@ package e2e
 
 import (
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -171,18 +173,33 @@ func TestBAllowlist(t *testing.T) {
 	}
 }
 
-// goss finds no listening port on Windows, so "port" is refused there rather
-// than allowed to pass a check for a closed one.
-func TestBGossPortOnWindows(t *testing.T) {
+// The agent's own port check on Windows: an open port is not reported as closed,
+// and a type that does not work there is still refused.
+func TestBGossWindowsChecks(t *testing.T) {
 	if runtime.GOOS != "windows" {
-		t.Skip("the refusal is Windows only")
+		t.Skip("Windows only")
 	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+
 	e := New(t, "-allow", "goss")
-	spec := e.Write("port.yaml", "type: action\ntimeout_seconds: 60\npayload:\n  action: goss\n  with:\n    gossfile: |\n      port:\n        tcp:9:\n          listening: false\n")
-	record, _ := e.Job("-spec", spec)
-	res, _ := e.Deliver(record)
-	if res == nil || res.Status != "failed" || !strings.Contains(res.Body.Error, "port") {
-		t.Fatalf("%+v", res)
+	for name, c := range map[string]struct{ gossfile, status, say string }{
+		"open":   {"port:\n        tcp:" + port + ":\n          listening: true\n", "succeeded", ""},
+		"closed": {"port:\n        tcp:" + port + ":\n          listening: false\n", "failed", "validation failed"},
+		"mount":  {"mount:\n        /:\n          exists: true\n", "failed", "not supported on windows"},
+		// PowerShell, started with the executor's reduced environment.
+		"feature": {"windows-feature:\n        PowerShell:\n          installed: true\n", "succeeded", ""},
+	} {
+		spec := e.Write(name+".yaml", "type: action\ntimeout_seconds: 120\npayload:\n  action: goss\n  with:\n    gossfile: |\n      "+c.gossfile)
+		record, _ := e.Job("-spec", spec)
+		res, _ := e.Deliver(record)
+		if res == nil || res.Status != c.status || !strings.Contains(res.Body.Error, c.say) {
+			t.Errorf("%s: %+v", name, res)
+		}
 	}
 }
 

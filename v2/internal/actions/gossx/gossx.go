@@ -2,6 +2,10 @@
 // (github.com/goss-org/goss). A goss file can run commands, so the agent allows
 // it only by name.
 //
+// On Windows goss's own service, package and port checks do not work, and it
+// has no registry or windows-feature type, so the agent loads the file and runs
+// the checks itself (load.go, windows.go).
+//
 // goss reads its spec from a file, so the gossfile is written to a private
 // directory made with os.MkdirTemp (under the job's TMPDIR) and removed before
 // Run returns. The variables never touch the disk: they are passed inline.
@@ -20,11 +24,12 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/goss-org/goss"
 	"github.com/goss-org/goss/outputs"
+	"github.com/goss-org/goss/resource"
 	"github.com/goss-org/goss/util"
-	"go.yaml.in/yaml/v3"
 
 	"github.com/yogzblr/imas/v2/internal/actions"
 	"github.com/yogzblr/imas/v2/internal/secret"
@@ -104,7 +109,16 @@ func Run(ctx context.Context, a Args) (res Result, err error) {
 		prev := log.Writer()
 		log.SetOutput(io.Discard)
 		defer log.SetOutput(prev)
-		r, err := validate(cfg)
+		var r Result
+		var err error
+		if runtime.GOOS == "windows" {
+			r, err = validateWindows(ctx, cfg, newHost(), &m)
+		} else {
+			r, err = validate(cfg)
+		}
+		if err == nil {
+			r = limit(r)
+		}
 		done <- outcome{r, err}
 	}()
 	select {
@@ -112,7 +126,14 @@ func Run(ctx context.Context, a Args) (res Result, err error) {
 		return o.res, o.err
 	case <-ctx.Done():
 		// The goroutine is left to finish; the executor child exits with the
-		// action.
+		// action. On Windows it is given a moment, so that a PowerShell the
+		// deadline is killing is gone before the child is.
+		if runtime.GOOS == "windows" {
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+			}
+		}
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return res, errors.New("goss: timed out")
 		}
@@ -120,22 +141,21 @@ func Run(ctx context.Context, a Args) (res Result, err error) {
 	}
 }
 
-// unsupported lists, by GOOS, the resource types that goss v0.4.10 does not
-// implement there. They are refused rather than run: on Windows the "port"
-// resource finds no listener at all (GOnetstat reads /proc), so "listening:
-// false" would pass for a port that is open.
-var unsupported = map[string][]string{
-	"windows": {"port", "package", "service", "mount", "kernel-param"},
+// unsupported lists the resource types that are refused rather than run. On
+// Windows goss v0.4.10 does not implement "mount" or "kernel-param". "registry"
+// and "windows-feature" are the agent's own and exist only on Windows; goss
+// would silently ignore them.
+func unsupported(goos string) []string {
+	if goos == "windows" {
+		return []string{"mount", "kernel-param"}
+	}
+	return []string{registryType, featureType}
 }
 
 // checkSupported renders the gossfile the way goss will and refuses resource
 // types that cannot be trusted on this OS. Files pulled in with "gossfile:" are
-// not looked at.
+// checked by load.
 func checkSupported(goos, gossfile, inlineVars string) error {
-	bad := unsupported[goos]
-	if len(bad) == 0 {
-		return nil
-	}
 	filter, err := goss.NewTemplateFilter("", inlineVars)
 	if err != nil {
 		return fmt.Errorf("goss: %w", err)
@@ -144,26 +164,32 @@ func checkSupported(goos, gossfile, inlineVars string) error {
 	if err != nil {
 		return fmt.Errorf("goss: %w", err)
 	}
-	var doc map[string]any
-	if yaml.Unmarshal(rendered, &doc) != nil {
-		return nil // goss reports the parse error
-	}
-	for _, t := range bad {
-		if _, ok := doc[t]; ok {
-			return fmt.Errorf("goss: resource type %q is not supported on %s", t, goos)
-		}
+	if err := checkDocument(goos, rendered); err != nil {
+		return fmt.Errorf("goss: %w", err)
 	}
 	return nil
 }
 
 func validate(cfg *util.Config) (Result, error) {
 	var res Result
+	// goss reads included files itself, so they are looked at first. Only a
+	// refusal counts here; goss reports everything else.
+	var refused *refusedError
+	if _, err := load(runtime.GOOS, cfg.Spec, cfg.VarsInline); errors.As(err, &refused) {
+		return res, fmt.Errorf("goss: %w", err)
+	}
 	results, err := goss.ValidateResults(cfg)
 	if err != nil {
 		// Parse and template errors: they name the problem, and the masker in
 		// Run removes variable values.
 		return res, fmt.Errorf("goss: %w", err)
 	}
+	return report(results)
+}
+
+// report writes goss's JSON report.
+func report(results <-chan []resource.TestResult) (Result, error) {
+	var res Result
 	out, err := outputs.GetOutputer("json")
 	if err != nil {
 		return res, fmt.Errorf("goss: %w", err)
@@ -172,10 +198,15 @@ func validate(cfg *util.Config) (Result, error) {
 	code := out.Output(&buf, results, util.OutputConfig{FormatOptions: []string{"sort"}})
 	res.Passed = code == 0
 	res.Report = bytes.TrimSpace(buf.Bytes())
+	return res, nil
+}
+
+// limit cuts a report that would not fit in a job result.
+func limit(res Result) Result {
 	if len(res.Report) > actions.MaxOutput {
 		res.Report, res.Truncated = failuresOnly(res.Report), true
 	}
-	return res, nil
+	return res
 }
 
 // failuresOnly keeps the summary and the results that failed.
@@ -209,6 +240,13 @@ func collect(m *secret.Masker, v any) {
 	case string:
 		if len(x) >= 4 {
 			m.Add(x)
+			// As goss's summary lines write it: <, > and & not escaped.
+			var b bytes.Buffer
+			enc := json.NewEncoder(&b)
+			enc.SetEscapeHTML(false)
+			if enc.Encode(x) == nil {
+				m.Add(strings.Trim(strings.TrimSpace(b.String()), `"`))
+			}
 		}
 	case map[string]any:
 		for _, e := range x {

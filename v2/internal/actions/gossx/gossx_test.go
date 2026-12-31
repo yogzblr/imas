@@ -215,14 +215,6 @@ func TestResourceTypes(t *testing.T) {
 			if c.name == "kernel-param" && runtime.GOOS != "linux" {
 				t.Skip("kernel parameters are a Linux resource")
 			}
-			if c.name == "port" && runtime.GOOS == "windows" {
-				// goss finds no listener on Windows, so the type is refused.
-				_, err := Run(context.Background(), Args{Gossfile: c.file, Vars: vars})
-				if err == nil || !strings.Contains(err.Error(), "not supported on windows") {
-					t.Fatalf("port on windows: %v", err)
-				}
-				return
-			}
 			res, s := run(t, c.file, vars)
 			if !res.Passed {
 				t.Errorf("%s on %s: %d of %d failed\n%s", c.name, runtime.GOOS, s.Summary.Failed, s.Summary.Tests, res.Report)
@@ -237,7 +229,7 @@ func TestCheckSupported(t *testing.T) {
 		goos, t string
 		refused bool
 	}{
-		{"windows", "port", true}, {"windows", "package", true}, {"windows", "service", true},
+		{"windows", "port", false}, {"windows", "package", false}, {"windows", "service", false},
 		{"windows", "mount", true}, {"windows", "kernel-param", true},
 		{"windows", "file", false}, {"windows", "command", false}, {"windows", "process", false},
 		{"linux", "port", false}, {"linux", "service", false},
