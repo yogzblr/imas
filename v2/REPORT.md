@@ -35,22 +35,22 @@ printed `0.-1s`. Linux is
 | # | Check | Linux | Windows | Notes |
 |---|---|---|---|---|
 | 1 | shell | pass | pass | |
-| 1 | run_as | pass | written, **not yet run** | Windows: S4U logon as LocalSystem, job `runas-windows` in CI; see `progress/W.md` |
+| 1 | run_as | pass | pass (LocalSystem, local account) | S4U logon, CI job `run_as as LocalSystem`; see `progress/W.md` |
 | 1 | http | pass | pass | |
 | 1 | run_sql, PostgreSQL | pass | pass | real server |
-| 1 | run_sql, MySQL | pass | written, **not yet run** | runner's MySQL on Windows; see `progress/W.md` |
-| 1 | run_sql, SQL Server | written, **not yet run** | written, **not yet run** | see `progress/W.md` |
+| 1 | run_sql, MySQL | pass | pass | MySQL installed on the runner for the job; see `progress/W.md` |
+| 1 | run_sql, SQL Server | pass (container, amd64) | pass (Express) | see `progress/W.md` |
 | 1 | goss | pass | pass | `port`, `package`, `service`, `mount`, `kernel-param` refused on Windows |
 | 1 | appdeploy run and plan | pass | pass | |
 | 1 | cancel | pass | pass | |
-| 1 | config, each collector | pass | written, **not yet run** | real collectors on Windows: CI job `collectors` |
+| 1 | config, each collector | pass | pass | real collectors on Windows: CI job `Real collectors` |
 | 1 | update | pass | pass | |
 | 2 | bad and replayed jobs run nothing | pass | pass | |
 | 3 | timeout and cancel leave nothing | pass | pass | |
 | 4 | outside the allowlist runs nothing | pass | pass | |
 | 5 | secrets in no log, state or error | pass | pass | checked for the cases the tests make, not proven in general |
 | 6 | three hash vectors | pass | pass | |
-| 7 | real collectors | pass | written, **not yet run** | apply, keep last good, one failing does not affect the others |
+| 7 | real collectors | pass | pass | apply, keep last good, one failing does not affect the others |
 | 8 | bad signature, missing or extra file, old counter | pass | pass | |
 | 9 | update, all cases | pass | pass | including rollback and waiting for a job and a config apply |
 | 10 | service install, start, stop, uninstall | pass | pass | |
@@ -114,8 +114,10 @@ Also not built:
 
 ## Not run or not checked
 
-- SQL Server (`run_sql`), MySQL on Windows.
-- Real collectors on Windows.
+- Stream W (pull request 362): `run_as` on a domain account, a managed service account, or an
+  agent that is not LocalSystem succeeding; SQL Server on arm64 (no image); the three
+  collectors on Windows through `agent serve` (only through the sync library's test);
+  Windows Server 2016, 2019 and 2022 (CI ran the runner's one version).
 - Kerberos for `winrm`; `doas`, `pbrun` and `su` against real hosts.
 - `winrm` from a Linux agent to a Windows host; `ssh` from a Windows agent to a
   real sshd.
@@ -124,7 +126,7 @@ Also not built:
   repository; OCI bundles against a real registry.
 - `-secret` with a successfully decrypted SOPS file (age is tested).
 - The access list of `updater.json` on Windows is not checked by the updater.
-- arm64 binaries.
+- arm64 on Windows (no runner).
 
 ## Open questions
 
