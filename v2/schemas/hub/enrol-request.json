@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://imas.invalid/hub/enrol-request.json",
+  "title": "POST /v1/enrol request (proposed)",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "request_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{22,64}$"
+    },
+    "enrolment_jwt": {
+      "type": "string",
+      "minLength": 10,
+      "maxLength": 4096
+    },
+    "fingerprint": {
+      "$ref": "fingerprint.json"
+    },
+    "csr_pem": {
+      "type": "string",
+      "minLength": 50,
+      "maxLength": 8192
+    },
+    "x25519": {
+      "$ref": "x25519-key.json"
+    },
+    "agent_version": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "os": {
+      "enum": [
+        "linux",
+        "windows"
+      ]
+    },
+    "binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "nonce": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{22,64}$"
+        },
+        "provider": {
+          "enum": [
+            "aws",
+            "azure",
+            "gcp"
+          ]
+        },
+        "document": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 65536
+        },
+        "signature": {
+          "type": "string",
+          "maxLength": 65536
+        }
+      },
+      "required": [
+        "nonce",
+        "provider",
+        "document"
+      ]
+    }
+  },
+  "required": [
+    "request_id",
+    "enrolment_jwt",
+    "fingerprint",
+    "csr_pem",
+    "x25519"
+  ]
+}

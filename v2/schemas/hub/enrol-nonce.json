@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://imas.invalid/hub/enrol-nonce.json",
+  "title": "POST /v1/enrol/nonce response (proposed)",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "nonce": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{22,64}$"
+    },
+    "expires_at": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$"
+    }
+  },
+  "required": [
+    "nonce",
+    "expires_at"
+  ]
+}

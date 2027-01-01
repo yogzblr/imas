@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://imas.invalid/hub/sync-request.json",
+  "title": "POST /v1/agent/sync request",
+  "description": "Members up to collector_status exist in internal/configsync.Request. key_set_versions is fixed; fingerprint and continuity are proposed.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "agent_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,64}$"
+    },
+    "agent_version": {
+      "type": "string"
+    },
+    "os": {
+      "type": "string"
+    },
+    "clock": {
+      "type": "string"
+    },
+    "agent_stats": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "collectors": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "fluent-bit",
+          "otel-collector",
+          "alloy"
+        ]
+      }
+    },
+    "hash": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{64})?$"
+    },
+    "state": {
+      "enum": [
+        "applied",
+        "applying",
+        "failed",
+        "stale"
+      ]
+    },
+    "reason": {
+      "type": "string"
+    },
+    "collector_status": {
+      "type": "object"
+    },
+    "key_set_versions": {
+      "type": "object",
+      "propertyNames": {
+        "enum": [
+          "config",
+          "release",
+          "job"
+        ]
+      },
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "fingerprint": {
+      "$ref": "fingerprint.json"
+    },
+    "continuity": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "n": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "value": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "n",
+        "value"
+      ]
+    }
+  },
+  "required": [
+    "agent_id",
+    "agent_version",
+    "os",
+    "clock",
+    "collectors",
+    "hash",
+    "state",
+    "collector_status"
+  ]
+}

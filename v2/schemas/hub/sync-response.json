@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://imas.invalid/hub/sync-response.json",
+  "title": "POST /v1/agent/sync 200 response (204 has no body)",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "server_time": {
+      "type": "string"
+    },
+    "manifests": {
+      "type": "array"
+    },
+    "files": {
+      "type": "array"
+    },
+    "key_sets": {
+      "type": "object",
+      "propertyNames": {
+        "enum": [
+          "config",
+          "release",
+          "job"
+        ]
+      },
+      "additionalProperties": {
+        "$ref": "key-set.json"
+      },
+      "minProperties": 1
+    }
+  },
+  "required": [
+    "hash",
+    "server_time"
+  ],
+  "anyOf": [
+    {
+      "required": [
+        "manifests",
+        "files"
+      ]
+    },
+    {
+      "required": [
+        "key_sets"
+      ]
+    }
+  ],
+  "dependentRequired": {
+    "manifests": [
+      "files"
+    ],
+    "files": [
+      "manifests"
+    ]
+  }
+}

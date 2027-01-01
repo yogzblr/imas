@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://imas.invalid/hub/sealed.json",
+  "title": "HPKE sealed value (internal/envelope.Sealed)",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "alg": {
+      "const": "HPKE"
+    },
+    "key_id": {
+      "type": "string"
+    },
+    "enc": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+    },
+    "ciphertext": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+    }
+  },
+  "required": [
+    "alg",
+    "key_id",
+    "enc",
+    "ciphertext"
+  ]
+}

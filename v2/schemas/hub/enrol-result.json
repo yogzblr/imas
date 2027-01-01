@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://imas.invalid/hub/enrol-result.json",
+  "title": "GET /v1/enrol/{request_id} 200 and renewal response",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "result": {
+          "const": "issued"
+        },
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$"
+        },
+        "tenant": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$"
+        },
+        "group": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$"
+        },
+        "certificate_pem": {
+          "type": "string"
+        },
+        "ca_chain_pem": {
+          "type": "string"
+        },
+        "not_after": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$"
+        },
+        "binding_level": {
+          "enum": [
+            "reported",
+            "verified"
+          ]
+        },
+        "x25519_key_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "result",
+        "agent_id",
+        "tenant",
+        "group",
+        "certificate_pem",
+        "ca_chain_pem",
+        "not_after",
+        "x25519_key_id"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "result": {
+          "const": "refused"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "code": {
+          "type": "string",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "result",
+        "reason"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "result": {
+          "const": "decommissioned"
+        }
+      },
+      "required": [
+        "result"
+      ]
+    }
+  ]
+}

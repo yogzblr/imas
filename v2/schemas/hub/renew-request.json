@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://imas.invalid/hub/renew-request.json",
+  "title": "POST /v1/renew and /v1/renew-expired request (proposed)",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "csr_pem": {
+      "type": "string",
+      "minLength": 50,
+      "maxLength": 8192
+    },
+    "x25519": {
+      "$ref": "x25519-key.json"
+    },
+    "ts": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "certificate_pem": {
+      "type": "string",
+      "maxLength": 16384
+    },
+    "signature": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+    }
+  },
+  "required": [
+    "csr_pem",
+    "x25519",
+    "ts",
+    "signature"
+  ]
+}

@@ -1,0 +1,227 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://imas.invalid/hub/health-request.json",
+  "title": "POST /v1/agent/health request, at most 16384 bytes (size and signature fixed, members proposed)",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "agent_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,64}$"
+    },
+    "ts": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "facts_hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "facts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "os": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ]
+        },
+        "arch": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ]
+        },
+        "platform": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ]
+        },
+        "platform_family": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ]
+        },
+        "platform_version": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ]
+        },
+        "kernel_version": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ]
+        },
+        "hostname": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ]
+        },
+        "virtualization_system": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ]
+        },
+        "virtualization_role": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ]
+        },
+        "cpu_model": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ]
+        },
+        "cpu_logical": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ]
+        },
+        "cpu_physical": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ]
+        },
+        "mem_total_bytes": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ]
+        },
+        "cloud": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ]
+        },
+        "gpu": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ]
+        }
+      }
+    },
+    "host": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "uptime_s": {
+          "type": "integer"
+        },
+        "cpu_permille": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "mem_used_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "load1_milli": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "uptime_s",
+        "cpu_permille",
+        "mem_used_bytes"
+      ]
+    },
+    "core": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rss_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cpu_permille": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "handles": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "rss_bytes",
+        "cpu_permille",
+        "handles"
+      ]
+    },
+    "disks": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mount": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "total_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "used_bytes": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "mount",
+          "total_bytes",
+          "used_bytes"
+        ]
+      }
+    },
+    "signature": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+    }
+  },
+  "required": [
+    "version",
+    "agent_id",
+    "ts",
+    "facts_hash",
+    "facts",
+    "host",
+    "core",
+    "disks",
+    "signature"
+  ]
+}
