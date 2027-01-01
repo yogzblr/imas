@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/yogzblr/imas/v2/internal/canon"
+	"github.com/yogzblr/imas/v2/internal/settings"
 )
 
 // Collectors the sync API can carry, in the order they are applied.
@@ -43,14 +44,8 @@ var nameRE = regexp.MustCompile(`^[0-9]{3}-[A-Za-z0-9._-]{1,100}$`)
 // ValidName reports whether name is a configuration file name.
 func ValidName(name string) bool { return nameRE.MatchString(name) }
 
-// AgentStats is optional and informational.
-type AgentStats struct {
-	UptimeS  int64  `json:"uptime_s"`
-	Restarts int    `json:"restarts"`
-	LastExit string `json:"last_exit,omitempty"`
-	RSSBytes int64  `json:"rss_bytes,omitempty"`
-	Handles  int    `json:"handles,omitempty"`
-}
+// AgentStats is the agent's self-report (informational), sent in full.
+type AgentStats = settings.AgentStats
 
 // CollectorStatus is one collector's part of a request.
 type CollectorStatus struct {

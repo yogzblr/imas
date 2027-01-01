@@ -1,6 +1,7 @@
 package kube
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -36,6 +37,7 @@ import (
 	"helm.sh/helm/v4/pkg/strvals"
 
 	reg "github.com/yogzblr/imas/v2/internal/appdeploy/registry"
+	"github.com/yogzblr/imas/v2/internal/jobcrypt"
 )
 
 type helmArgs struct {
@@ -426,7 +428,16 @@ func (he *helmEnv) loadChart(ctx context.Context, ref chartRef) (*chart.Chart, e
 		if err != nil {
 			return nil, fmt.Errorf("chart %s cannot be fetched: %s", sourceName(ref.locate), err)
 		}
-		path = p
+		// Written by this process, sealed with the job's key.
+		data, err := jobcrypt.ReadFile(p, maxChart)
+		if err != nil {
+			return nil, fmt.Errorf("chart cannot be loaded: %s", err)
+		}
+		c, err := loader.LoadArchive(bytes.NewReader(data))
+		if err != nil {
+			return nil, fmt.Errorf("chart cannot be loaded: %s", err)
+		}
+		return c, nil
 	default: // OCI
 		po := action.ChartPathOptions{Version: ref.version}
 		in := action.NewInstall(he.cfg)

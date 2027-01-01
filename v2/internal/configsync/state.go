@@ -37,7 +37,10 @@ type State struct {
 	// Manifests is keyed "<tenant>/<group>".
 	Manifests map[string]SeenManifest `json:"manifests"`
 	// Hash is the hash of the last set that was received and tried.
-	Hash       string                    `json:"hash"`
+	Hash string `json:"hash"`
+	// FailedHash is the set whose apply failed; it is not tried again until
+	// the server sends a set with another hash.
+	FailedHash string                    `json:"failed_hash,omitempty"`
 	State      string                    `json:"state"`
 	Collectors map[string]CollectorState `json:"collectors"`
 }

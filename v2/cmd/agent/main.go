@@ -33,6 +33,8 @@ func run(args []string) error {
 	switch {
 	case len(args) > 0 && args[0] == "serve":
 		return serveCmd(args[1:])
+	case len(args) > 0 && args[0] == "exit-note":
+		return exitNoteCmd(args[1:])
 	case len(args) > 0 && args[0] == "service":
 		return serviceCmd(args[1:])
 	case len(args) == 1 && args[0] == "version":

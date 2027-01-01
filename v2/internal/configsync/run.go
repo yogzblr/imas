@@ -19,6 +19,7 @@ import (
 
 	"github.com/yogzblr/imas/v2/internal/joblog"
 	"github.com/yogzblr/imas/v2/internal/lock"
+	"github.com/yogzblr/imas/v2/internal/proxy"
 	"github.com/yogzblr/imas/v2/internal/secret"
 	"github.com/yogzblr/imas/v2/internal/settings"
 )
@@ -33,12 +34,27 @@ const (
 // return. It runs outside the job lanes and takes cfg.LockFile shared around
 // each apply.
 func Run(ctx context.Context, cfg settings.ConfigSync) error {
+	return RunWatched(ctx, cfg, nil)
+}
+
+// RunWatched is Run with a progress report for a watchdog. beat is called
+// whenever the loop does something, with the longest time the loop may then
+// stay silent; a loop that is silent for longer has stopped making progress.
+// beat may be nil.
+func RunWatched(ctx context.Context, cfg settings.ConfigSync, beat func(maxQuiet time.Duration)) error {
 	s, err := newSyncer(cfg)
 	if err != nil {
 		return err
 	}
+	if beat != nil {
+		s.beat = beat
+	}
 	return s.loop(ctx)
 }
+
+// onceBudget bounds one poll and apply: the request has a 60 s timeout, and
+// each collector step has its own timeout.
+const onceBudget = 10 * time.Minute
 
 // CheckSettings reports why cfg cannot be used, or nil.
 func CheckSettings(cfg settings.ConfigSync) error {
@@ -80,13 +96,17 @@ type syncer struct {
 	start     time.Time
 	st        *State
 	rejection string // why the last response was refused
+	beat      func(maxQuiet time.Duration)
 }
+
+// logOut is where the sync loop logs; tests replace it.
+var logOut io.Writer = os.Stderr
 
 func newSyncer(cfg settings.ConfigSync) (*syncer, error) {
 	if err := CheckSettings(cfg); err != nil {
 		return nil, err
 	}
-	client, err := newClient(cfg.Sync)
+	client, err := newClient(cfg.Sync, cfg.Proxy)
 	if err != nil {
 		return nil, err
 	}
@@ -94,10 +114,17 @@ func newSyncer(cfg settings.ConfigSync) (*syncer, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The log knows the proxy credentials, so that nothing that quotes them
+	// (an error, a URL) can print them.
+	mask := &secret.Masker{}
+	if px, err := proxy.Load(cfg.Proxy); err == nil {
+		mask.Add(px.Secrets()...)
+	}
 	s := &syncer{
-		cfg: cfg, client: client, now: time.Now, start: time.Now(), st: st,
+		beat: func(time.Duration) {},
+		cfg:  cfg, client: client, now: time.Now, start: time.Now(), st: st,
 		url: strings.TrimRight(cfg.Sync.URL, "/") + "/v1/agent/sync",
-		log: joblog.New(os.Stderr, "", 0, &secret.Masker{}),
+		log: joblog.New(logOut, "", 0, mask),
 	}
 	for _, n := range CollectorNames {
 		if _, ok := cfg.Collectors[n]; ok {
@@ -109,7 +136,11 @@ func newSyncer(cfg settings.ConfigSync) (*syncer, error) {
 
 // newClient trusts only the configured CA and presents the agent's certificate.
 // It follows no redirects.
-func newClient(c settings.Sync) (*http.Client, error) {
+func newClient(c settings.Sync, px *settings.Proxy) (*http.Client, error) {
+	proxied, err := proxy.Load(px)
+	if err != nil {
+		return nil, err
+	}
 	ca, err := os.ReadFile(c.CAFile)
 	if err != nil {
 		return nil, err
@@ -124,21 +155,23 @@ func newClient(c settings.Sync) (*http.Client, error) {
 	if !strings.HasPrefix(c.URL, "https://") {
 		return nil, errors.New("configsync: sync url must be https")
 	}
-	return &http.Client{
-		Timeout: 60 * time.Second,
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{
-				MinVersion: tls.VersionTLS12,
-				RootCAs:    pool,
-				// Read again per handshake, so a renewed certificate is used
-				// without a restart.
-				GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
-					cert, err := tls.LoadX509KeyPair(c.CertFile, c.KeyFile)
-					return &cert, err
-				},
+	tr := &http.Transport{
+		TLSClientConfig: &tls.Config{
+			MinVersion: tls.VersionTLS12,
+			RootCAs:    pool,
+			// Read again per handshake, so a renewed certificate is used
+			// without a restart.
+			GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+				cert, err := tls.LoadX509KeyPair(c.CertFile, c.KeyFile)
+				return &cert, err
 			},
-			DisableKeepAlives: true,
 		},
+		DisableKeepAlives: true,
+	}
+	proxied.Apply(tr) // none without a setting
+	return &http.Client{
+		Timeout:       60 * time.Second,
+		Transport:     tr,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}, nil
 }
@@ -163,11 +196,13 @@ func (s *syncer) loop(ctx context.Context) error {
 	delay := time.Duration(rand.Int64N(int64(s.pollEvery())))
 	failures := 0
 	for {
+		s.beat(delay + time.Minute)
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-time.After(delay):
 		}
+		s.beat(onceBudget)
 		applied, err := s.once(ctx)
 		switch {
 		case ctx.Err() != nil:
@@ -226,11 +261,21 @@ func (s *syncer) recoverAll(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+// agentStats is the self-report: the agent's own when it gave one, otherwise
+// only the uptime of the sync loop.
+func (s *syncer) agentStats() *AgentStats {
+	if s.cfg.Stats != nil {
+		st := s.cfg.Stats()
+		return &st
+	}
+	return &AgentStats{UptimeS: int64(s.now().Sub(s.start).Seconds())}
+}
+
 func (s *syncer) request(ctx context.Context) Request {
 	req := Request{
 		AgentID: s.cfg.AgentID, AgentVersion: s.cfg.AgentVersion, OS: runtime.GOOS,
 		Clock:      s.now().UTC().Format(time.RFC3339),
-		AgentStats: &AgentStats{UptimeS: int64(s.now().Sub(s.start).Seconds())},
+		AgentStats: s.agentStats(),
 		Collectors: slices.Clone(s.names), Hash: s.st.Hash, State: s.st.State,
 		Reason:          s.rejection,
 		CollectorStatus: map[string]CollectorStatus{},
@@ -312,6 +357,10 @@ func (s *syncer) handle(ctx context.Context, r Response) (bool, error) {
 	if err := s.st.remember(set); err != nil {
 		return false, err
 	}
+	// A set that failed is not tried again until the server sends another.
+	if set.Hash == s.st.FailedHash && set.Hash != "" {
+		return false, s.st.save(s.cfg.StateDir)
+	}
 	if set.Hash == s.st.Hash && s.st.State != StateFailed && s.st.State != StateStale {
 		return false, s.st.save(s.cfg.StateDir) // the server resent what was already tried
 	}
@@ -357,8 +406,10 @@ func (s *syncer) handle(ctx context.Context, r Response) (bool, error) {
 		}
 	}
 	s.st.Hash, s.st.State = set.Hash, StateApplied
+	s.st.FailedHash = ""
 	if failed {
 		s.st.State = StateFailed
+		s.st.FailedHash = set.Hash
 	}
 	return true, s.st.save(s.cfg.StateDir)
 }

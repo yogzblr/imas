@@ -1,0 +1,200 @@
+# Stream H: host safety and hardening
+
+Choices where `BUILD-2.md` is silent, and what the first values are.
+
+## Proxy
+
+`agent.json` (and `updater.json`) take `proxy`:
+
+```json
+"proxy": {"url": "http://proxy.example:3128", "no_proxy": "internal.example,10.0.0.0/8",
+          "credentials_file": "proxy.cred", "ca_file": "proxy-ca.pem"}
+```
+
+- No `proxy` means no proxy. The environment (`HTTPS_PROXY` and so on) is never
+  read by the sync client or the updater; before this stream Go's default was
+  also none for sync, and the updater used the environment.
+- The URL holds no credentials (refused). `credentials_file` is one line,
+  `user:password`, read on every use and required to be private (`secfile`).
+  Basic authentication only; NTLM and Kerberos proxies are not supported.
+- `ca_file` is for an `https://` proxy. Go checks the proxy's certificate
+  against the transport's roots, so the bundle is **added to the roots of that
+  transport**, which for the sync client means the pinned CA is no longer the
+  only one. The pinned CA stays the only one when no `ca_file` is set. Open
+  question 1.
+- Loopback hosts are never proxied (`golang.org/x/net/http/httpproxy`).
+- Jobs: the executor child gets `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` (both
+  cases) and nothing else from the agent. The URL in the child's environment
+  holds the password, as the variables need; it is visible to the job's own
+  user and root. The core replaces the password, `user:password` and the URL
+  with credentials in everything that leaves the job: the result's stdout,
+  stderr, error text and structured output (JSON, with its escaped forms), and
+  the child's own stderr, which the agent copies line by line through the same
+  masker to its log. If masking left the structured output invalid it is dropped
+  and the job fails. The sync loop's log and `agent serve`'s log have a masker
+  that knows the credentials too. A job that cannot get its proxy credentials
+  fails before it runs.
+- The updater uses the proxy for the repository download.
+
+## Sync isolation
+
+- `configsync.RunWatched` reports progress through `beat(maxQuiet)`; the
+  supervisor (`internal/agent/supervise.go`) recovers a panic, and cancels and
+  restarts a loop that is silent longer than it said. Back-off 1 s doubling to
+  5 min, reset after a run of 10 min. A loop that returns an error (its
+  settings cannot be used) is not restarted.
+- A cancelled loop that is stuck in code that ignores its context is left
+  behind, not waited for.
+- Jobs run on other goroutines and are not touched by a restart.
+- A set whose apply failed is recorded as `failed_hash` in the sync state and
+  is not tried again until the server sends another hash, also after a
+  restart. A rejected response (signature, expiry) is not a failed set and is
+  still judged afresh.
+
+## Resource limits: first values
+
+`agent.json` `limits` (absent means these):
+
+| Setting | Value |
+|---|---|
+| `service_memory_bytes` | 1 GiB |
+| `service_tasks` | 1024 |
+| `service_cpu_percent` | 200 (two CPUs) |
+| `job_memory_bytes` | 768 MiB |
+| `job_tasks` | 512 |
+| `job_cpu_percent` | 100 |
+| `jobs_tmpfs_bytes` | 256 MiB |
+| `watchdog_rss_bytes` | 256 MiB |
+| `watchdog_handles` | 4096 |
+| `watchdog_sustain_seconds` | 300 |
+
+A value of 0 switches that limit off. The job values must be below the service
+values (the agent refuses the file otherwise), so that a job is stopped by its
+own limit and never by the core's.
+
+- The job envelope (`job.v1`) has only `timeout_seconds`. "Limits from the job
+  envelope" is therefore read as the agent's settings for every executor; a
+  per-job memory field would change the wire format. Open question 2.
+- Linux, systemd unit (written by `agent service install`): `Delegate=yes`,
+  `MemoryAccounting`, `TasksAccounting`, `CPUAccounting`, `TasksMax`,
+  `CPUQuota`, and `MemoryMax` where systemd is 231 or later **and** the host
+  is on the unified (v2) hierarchy; otherwise `MemoryLimit`. So RHEL 7
+  (systemd 219, cgroup v1) and RHEL 8 (239, cgroup v1) and SLES 12 (228) get
+  `MemoryLimit`; Ubuntu 22.04 and later get `MemoryMax`. `TasksMax` on systemd
+  219 exists only where the vendor back-ported it (RHEL 7.4 and later); where
+  it is unknown systemd logs and ignores it, and the agent says so (below).
+- The service cgroup limit bounds the core and the jobs together. At start the
+  agent moves itself into a leaf cgroup `core` (cgroup v2, root) and makes
+  each executor's cgroup a sibling, with its own `memory.max`, `pids.max`,
+  `cpu.max`, `memory.swap.max=0` and `memory.oom.group=1`.
+- cgroup v1: each executor gets a directory in the memory, pids and cpu
+  hierarchies (`memory.limit_in_bytes` and `memsw`, `pids.max`,
+  `cpu.cfs_quota_us`). Killing still goes through the `/proc` tree.
+- Where it cannot be applied (not root, a controller missing, a service started
+  by hand without limits) the agent names it in `agent_stats.limits_not_applied`
+  (`service_memory`, `job_tasks`, ...). It checks the service limits by reading
+  them back from the cgroup at start; it does not assume the unit did it.
+- Windows: the agent puts itself into a Job Object with the service limits at
+  start (job memory, active processes, CPU hard cap, as a share of one
+  processor turned into a share of the machine). Each executor gets a nested
+  Job Object with the job limits, plus kill-on-close as before. Nested Job
+  Objects need Windows 8 / Server 2012 or later; every supported server is.
+- The updater is a one-shot command, not a service in this repository.
+  Limits for an updater service come with stream D, which installs it;
+  `service.Spec.Limits` already carries them.
+
+## Soft watchdog
+
+Every 10 s the agent reads its resident set and handle count. If either is
+over its threshold for `watchdog_sustain_seconds`, the agent takes the
+agent lock exclusively, which waits for every running job and keeps new ones
+out (the lock's gate), then records `watchdog`, stops its goroutines and
+returns `ErrWatchdog`, so the process exits with status 1. systemd restarts
+it (`Restart=on-failure`); on Windows the service is installed with recovery
+actions also for non-crash failures. The sync apply also holds the lock shared,
+so a restart never lands in the middle of an apply.
+
+## Self-report (`agent_stats`)
+
+Always sent, in full: `uptime_s`, `restarts`, `last_exit`, `rss_bytes`,
+`handles`; `last_exit` is JSON `null` on the first start ever.
+`restarts` and the reason live in `agent-stats.json` next to the lock file,
+written atomically.
+
+- `stop`: the service manager ended the agent cleanly.
+- `crash`: the file says the last run was still running and gave no reason,
+  or it could not be read.
+- `watchdog`: the soft watchdog.
+- `update`: the updater writes a note (`exit-note`, beside the lock file)
+  before it stops the service, both for an update and for a rollback.
+- `limit`: systemd runs `agent exit-note` (`ExecStopPost`), which writes a
+  `limit` note when `$SERVICE_RESULT` is `oom-kill` or `resources`. **Linux with
+  systemd 232 or later only.** On Windows a kill by the Job Object limit cannot
+  be told from a crash and is reported as `crash`.
+- **systemd before 232 (RHEL 7's 219, SLES 12's 228) sets no `$SERVICE_RESULT`.**
+  No other signal works there that is not also set by a job that was killed for
+  its own limit (a parent cgroup's OOM counters can include kills in its children) or missing on
+  the RHEL 7 kernel (3.10 has no `oom_kill` counter). So on those hosts a kill
+  by the service memory limit is reported as `crash`, and `agent exit-note`
+  writes an `undetectable` note, after which `agent_stats.problems` carries
+  `limit_exit_undetectable` on every later report. The agent does not claim
+  `limit` there.
+- A note is `{reason, at, boot}` and is used once. It counts only if it is from
+  this boot, not older than 10 minutes and not from the future, and only for
+  endings it can explain (`update` for a stop or a stop that had to be
+  killed, `limit` for a crash; never over `watchdog`). The updater deletes its
+  note when the stop fails; a running agent deletes a note older than 10 minutes
+  on each health tick; `Begin` deletes whatever it finds. So a note left by a
+  stop that did not happen cannot relabel a later crash, except one that
+  comes within 10 minutes of it.
+- If the stats file cannot be kept (the state directory is not writable) the
+  agent logs it, carries on with a tracker that keeps nothing on disk, and the
+  report says `problems: ["stats_file"]`; `restarts` and `last_exit` are then
+  not reliable.
+- RSS is `VmRSS` (Linux) or the working set (Windows); handles are entries in
+  `/proc/self/fd` or `GetProcessHandleCount`. Other systems report 0.
+
+## Job files
+
+Files the agent writes during a job, and where:
+
+| File | Holds | Where | Protection |
+|---|---|---|---|
+| `seen/<job>.<attempt>` | nothing (claim) | state dir | 0600 |
+| `seen/<job>.<attempt>.cancel` | nothing | state dir | 0600 |
+| `joblocks/<job>-<attempt>`, `.gate` | nothing | state dir | 0600 |
+| job directory | what the job's own tools write | jobs root | 0700, root 0711 or tmpfs; Windows: DACL SYSTEM, Administrators, service account only |
+| result in outbox (`.result-*` then renamed) | the sealed, signed result | outbox | already encrypted to the result key |
+| `.selftest-*` | nothing | state dir | removed at once |
+| `health.json`, `agent-stats.json`, `configsync/state.json` | versions, counts, hashes | state dir | 0600 |
+| repository chart archive (`chart.tgz`) | payload content | appdeploy tmp dir | **encrypted** with the job key (`internal/jobcrypt`) |
+| repository `index.yaml` | public metadata | appdeploy tmp dir | clear: helm reads it by path |
+| gossfile | the spec of the job | job dir | **clear**: goss reads it by path |
+| extracted bundle, `work/`, `tmp/` | what steps read | job dir | **clear**: the steps' own tools read them |
+| Helm OCI chart cache | payload content | helm's cache in the job dir | **clear**: written by helm |
+| PowerShell scripts for a remote step | payload content | job dir | **clear**: PowerShell reads them |
+
+The job key is 256 random bits made when the executor child starts, held in
+memory, never written. The child runs one job, so the key belongs to one job.
+A file written under it cannot be read after the process exits. Format: a
+per-file salt, then AES-256-GCM chunks of 64 KiB whose nonce is the chunk
+number and whose additional data marks the final chunk, so that a file cut at
+a chunk boundary is refused.
+
+Not encrypted, and why: the files marked clear are ones that another program
+or a library reads by path. Whether goss's spec and Helm's OCI cache count as
+"an external tool" is open question 3.
+
+Sweep: removes only entries of the jobs root; skips a directory whose job is
+running (in this process through `active`, in another through its lock file) or
+is being made; removes links without following them; refuses a root that is a
+link or not a directory; never touches outbox, claims or results waiting to be
+delivered. Tests name each case.
+
+Linux jobs root: `agent service install` writes a systemd mount unit (tmpfs,
+`size=<jobs_tmpfs_bytes>`, `mode=0711,nosuid,nodev`) for the jobs directory
+and `RequiresMountsFor=` on the service. A mount unit is used rather than
+`RuntimeDirectory=`, which has no per-directory size cap, and rather than
+`TemporaryFileSystem=`, which needs systemd 238 (not on RHEL 7, RHEL 8 or
+SLES 12). Jobs that need more than the cap fail with "no space left on
+device". The job directory must be an absolute path that is not `/`.

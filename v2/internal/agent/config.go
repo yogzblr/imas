@@ -15,6 +15,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/yogzblr/imas/v2/internal/proxy"
 	"github.com/yogzblr/imas/v2/internal/secfile"
 	"github.com/yogzblr/imas/v2/internal/settings"
 	"github.com/yogzblr/imas/v2/internal/version"
@@ -52,6 +53,12 @@ type Config struct {
 	// MaxJobValiditySeconds is the longest nbf-to-exp a job may have;
 	// default 86400 (24 hours).
 	MaxJobValiditySeconds int `json:"max_job_validity_seconds,omitempty"`
+
+	// Proxy is used by the sync loop and, as the only proxy variables, by the
+	// children of jobs (HTTP actions). Absent means no proxy.
+	Proxy *settings.Proxy `json:"proxy,omitempty"`
+	// Limits are resource limits; absent means settings.DefaultLimits.
+	Limits *settings.Limits `json:"limits,omitempty"`
 
 	// Sync, if absent, turns the sync loop off.
 	Sync       *settings.Sync                `json:"sync,omitempty"`
@@ -134,6 +141,10 @@ func (c *Config) defaults(base string) {
 	if c.ServiceName == "" {
 		c.ServiceName = settings.DefaultServiceName
 	}
+	if c.Proxy != nil {
+		abs(&c.Proxy.CredentialsFile)
+		abs(&c.Proxy.CAFile)
+	}
 	if c.Sync != nil {
 		abs(&c.Sync.CAFile)
 		abs(&c.Sync.CertFile)
@@ -172,6 +183,14 @@ func (c *Config) validate() error {
 			return fmt.Errorf("encryption key %q: %w", id, err)
 		}
 	}
+	if err := proxy.Check(c.Proxy); err != nil {
+		return err
+	}
+	if c.Limits != nil {
+		if err := checkLimits(*c.Limits); err != nil {
+			return err
+		}
+	}
 	for name := range c.Collectors {
 		if !slices.Contains(collectorNames, name) {
 			return fmt.Errorf("unknown collector %q", name)
@@ -199,5 +218,36 @@ func (c Config) ConfigSync() (cs settings.ConfigSync, ok bool) {
 	return settings.ConfigSync{
 		Tenant: c.Tenant, Group: c.Group, AgentID: c.AgentID, AgentVersion: version.Version,
 		StateDir: c.StateDir, LockFile: c.LockFile, Sync: *c.Sync, Collectors: c.Collectors,
+		Proxy: c.Proxy,
 	}, true
+}
+
+// limits returns the configured limits or the defaults.
+// ResolvedLimits returns the configured limits or the defaults.
+func (c *Config) ResolvedLimits() settings.Limits { return c.limits() }
+
+func (c *Config) limits() settings.Limits {
+	if c.Limits != nil {
+		return *c.Limits
+	}
+	return settings.DefaultLimits()
+}
+
+func checkLimits(l settings.Limits) error {
+	if l.ServiceMemoryBytes < 0 || l.ServiceTasks < 0 || l.ServiceCPUPercent < 0 || l.JobMemoryBytes < 0 ||
+		l.JobTasks < 0 || l.JobCPUPercent < 0 || l.JobsTmpfsBytes < 0 || l.WatchdogRSSBytes < 0 ||
+		l.WatchdogHandles < 0 || l.WatchdogSustainSecs < 0 {
+		return errors.New("limits: a value is negative")
+	}
+	// A job must be stopped by its own limit, not by the core's.
+	if l.ServiceMemoryBytes > 0 && l.JobMemoryBytes >= l.ServiceMemoryBytes {
+		return errors.New("limits: job_memory_bytes must be below service_memory_bytes")
+	}
+	if l.ServiceTasks > 0 && l.JobTasks >= l.ServiceTasks {
+		return errors.New("limits: job_tasks must be below service_tasks")
+	}
+	if l.WatchdogRSSBytes > 0 && l.ServiceMemoryBytes > 0 && l.WatchdogRSSBytes >= l.ServiceMemoryBytes {
+		return errors.New("limits: watchdog_rss_bytes must be below service_memory_bytes")
+	}
+	return nil
 }
