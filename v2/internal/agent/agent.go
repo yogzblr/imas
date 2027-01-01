@@ -229,6 +229,7 @@ func (r *Runner) execute(ctx context.Context, j envelope.Job, plain []byte, res 
 		if sw, err = resolveUser(*j.Policy.RunAs); err != nil {
 			return failExec(err)
 		}
+		defer closeUser(sw)
 	}
 	req, err := payload.Request(j.Type, plain, c.AllowedActions)
 	if err != nil {

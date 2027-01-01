@@ -45,7 +45,9 @@ Narrower than it says:
   `insecure-skip-tls-verify`, or a field that names a file on the host
   (`tokenFile`, `client-certificate`, `client-key`, `certificate-authority`) is
   refused.
-- Some `goss` resource types are refused on Windows.
+- Some `goss` resource types are refused on Windows (`mount`, `kernel-param`: there
+  is nothing of that kind on Windows to check, so a check for one is a mistake).
+  On Windows a `service` that does not exist fails the check, whatever it says.
 - A bundle may hold no link at all.
 - There is no `ssh` or `winrm` action: the agent ships no tool for reaching
   other hosts. A workflow that names one is refused before any step runs.
@@ -61,7 +63,10 @@ Different:
   out.
 - Before its first sync the agent reports `state` `applied` with `hash` `""`.
   A backend must compare `hash`, not only `state`.
-- `run_as` works on Linux only; on Windows the job fails.
+- `run_as` works on Linux and on Windows. On Windows the agent must run as
+  LocalSystem: it logs the named account on without a password (S4U) and the
+  job's process gets that token. Otherwise the job fails with
+  `user_switch_failed`, and nothing runs. See `docs/contract-W.md`.
 - A child's environment is fixed and minimal (`docs/A.md`). On Windows it
   keeps PowerShell's module analysis cache (`PSModuleAnalysisCachePath`),
   which `BUILD.md` does not mention; without it each PowerShell job stalled
@@ -217,8 +222,9 @@ in `v2/schemas/` are unchanged.
 
 - Output `{"passed","report","truncated"}`; `report` is goss's `json` output
   format with `sort`.
-- Resource types `port`, `package`, `service`, `mount`, `kernel-param` are
-  refused on Windows (a failed job, nothing run).
+- Resource types `mount` and `kernel-param` are refused on Windows (a failed
+  job, nothing run); `port`, `package` and `service` are checked by the agent
+  itself there (`docs/B.md`).
 - The gossfile is written to a temporary directory for the duration of the
   call; variables never are.
 

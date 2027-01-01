@@ -105,3 +105,6 @@ func giveDir(dir string, sw *userSwitch) error {
 	}
 	return os.Chown(dir, int(sw.uid), int(sw.gid))
 }
+
+// closeUser releases what resolveUser made; on Unix that is nothing.
+func closeUser(*userSwitch) {}

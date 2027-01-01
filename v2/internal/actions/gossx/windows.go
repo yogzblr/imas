@@ -24,7 +24,8 @@ import (
 // host reads the machine. Every method only reads, and returns an error when it
 // cannot give a definite answer.
 type host interface {
-	// A service that does not exist is not running and not enabled.
+	// A service that does not exist is errNoService: the check fails, whatever
+	// it asserts, so a misspelt name cannot pass `running: false`.
 	serviceRunning(name string) (bool, error)
 	serviceEnabled(name string) (bool, error)
 	// packages returns what could be listed, and an error if that is not
@@ -38,6 +39,9 @@ type host interface {
 	// registryKey returns a nil key and no error if there is no such key.
 	registryKey(hive, path string, view int) (registryKey, error)
 }
+
+// errNoService is what the host returns for a service that does not exist.
+var errNoService = errors.New("no such service")
 
 type installedPackage struct{ name, version string }
 

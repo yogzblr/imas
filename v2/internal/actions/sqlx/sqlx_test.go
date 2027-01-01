@@ -19,12 +19,24 @@ func dsn(t *testing.T, driver string) string {
 	env := map[string]string{Postgres: "IMAS_TEST_POSTGRES_DSN", SQLServer: "IMAS_TEST_MSSQL_DSN", MySQL: "IMAS_TEST_MYSQL_DSN"}[driver]
 	d := os.Getenv(env)
 	if d == "" {
-		if driver == Postgres && os.Getenv("CI") != "" {
+		if driver == Postgres && os.Getenv("CI") != "" || requiredSQL(driver) {
 			t.Fatalf("%s must be set in CI", env)
 		}
 		t.Skipf("%s is not set", env)
 	}
 	return d
+}
+
+// requiredSQL: CI says this driver's server must be there (IMAS_REQUIRE_SQL is
+// a list, for example "mysql,sqlserver"), so a missing DSN fails the test
+// instead of skipping it.
+func requiredSQL(driver string) bool {
+	for _, d := range strings.Split(os.Getenv("IMAS_REQUIRE_SQL"), ",") {
+		if strings.TrimSpace(d) == driver {
+			return true
+		}
+	}
+	return false
 }
 
 func intp(n int) *int { return &n }

@@ -4,7 +4,10 @@ import "os"
 
 // baseEnv copies only the system-wide variables Windows programs need to start.
 // They describe the machine, not the agent's account or secrets.
-func baseEnv(env map[string]string, dir, home string, _ *userSwitch) {
+func baseEnv(env map[string]string, dir, home string, sw *userSwitch) {
+	if sw != nil {
+		env["USERNAME"] = sw.name
+	}
 	root := os.Getenv("SystemRoot")
 	if root == "" {
 		root = `C:\Windows`

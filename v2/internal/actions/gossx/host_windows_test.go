@@ -43,8 +43,9 @@ func TestWindowsService(t *testing.T) {
 	passes(t, true, one("service", "eventlog", "running: true"))
 	passes(t, false, one("service", "EventLog", "running: false"))
 	passes(t, false, one("service", "EventLog", "enabled: false"))
-	passes(t, true, one("service", "imas-no-such-service", "running: false\nenabled: false"))
-	passes(t, false, one("service", "imas-no-such-service", "running: true"))
+	// A service that does not exist fails whatever the check says.
+	failsBoth(t, "service", "imas-no-such-service", "running", "no such service")
+	failsBoth(t, "service", "imas-no-such-service", "enabled", "no such service")
 	failsBoth(t, "service", `bad\name`, "running", "not a service name")
 }
 

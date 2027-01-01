@@ -1,8 +1,8 @@
 package agent
 
 import (
-	"fmt"
 	"os/exec"
+	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -12,7 +12,14 @@ import (
 // before it is sent its request, so everything it starts belongs to the job.
 type procGroup struct{ job windows.Handle }
 
-func prepare(cmd *exec.Cmd, _ *userSwitch) *procGroup { return &procGroup{} }
+func prepare(cmd *exec.Cmd, sw *userSwitch) *procGroup {
+	if w := winOf(sw); w != nil {
+		// The child is created with the account's own token (CreateProcessAsUser),
+		// so nothing of the agent's rights is inherited.
+		cmd.SysProcAttr = &syscall.SysProcAttr{Token: syscall.Token(w.token)}
+	}
+	return &procGroup{}
+}
 
 func (g *procGroup) attach(cmd *exec.Cmd) error {
 	job, err := windows.CreateJobObject(nil, nil)
@@ -55,10 +62,3 @@ func (g *procGroup) close() {
 		g.job = 0
 	}
 }
-
-// resolveUser: run_as stays refused on Windows.
-func resolveUser(string) (*userSwitch, error) {
-	return nil, &ExecError{Reason: ReasonUserSwitchFailed, Err: fmt.Errorf("run_as is not supported on Windows")}
-}
-
-func giveDir(string, *userSwitch) error { return nil }

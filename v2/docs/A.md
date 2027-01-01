@@ -75,7 +75,8 @@ supplementary groups. The agent itself keeps its rights. Result reasons:
 | `invalid_user` | no such user |
 | `user_switch_failed` | the agent is not root and the user is another one; the account's groups cannot be read; the child cannot start as the user (for example it cannot execute the agent binary) |
 
-On Windows `run_as` stays refused (`user_switch_failed`).
+On Windows `run_as` is done by the LocalSystem agent with a password-less logon
+of the account (S4U); see `contract-W.md`.
 
 ## `shell`
 
