@@ -25,6 +25,11 @@ type backend struct {
 	ReleaseSeed   []byte `json:"release_seed"`
 	UpdaterEncPub []byte `json:"updater_enc_public"`
 
+	// Test hub (jobctl serve-hub): the key that signs enrolment tokens and the
+	// offline key that signs key sets. Absent in files written before stream C.
+	EnrolSeed   []byte `json:"enrol_seed,omitempty"`
+	OfflineSeed []byte `json:"offline_seed,omitempty"`
+
 	// The test CA, PEM. It issued the agent and server certificates.
 	CACert []byte `json:"ca_cert"`
 	CAKey  []byte `json:"ca_key"`

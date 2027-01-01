@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://imas.invalid/hub/fingerprint.json",
+  "title": "hashed machine fingerprint parts (proposed names)",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "machine_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "hardware_uuid": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "cloud_instance_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  },
+  "required": [
+    "machine_id"
+  ]
+}

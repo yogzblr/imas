@@ -135,6 +135,7 @@ func initKeys(args []string, _ io.Writer) error {
 		Tenant: *tenant, Group: *group, AgentID: *id, TrustDomain: *trust,
 		SignSeed: seeds[0], AgentEncPub: x[0].PublicKey().Bytes(), AgentSignPub: pubs[1], ResultPrivate: x[1].Bytes(),
 		ConfigSeed: seeds[2], ReleaseSeed: seeds[3], UpdaterEncPub: x[2].PublicKey().Bytes(),
+		EnrolSeed: seeds[4], OfflineSeed: random(32),
 		CACert: pki.caCert, CAKey: pki.caKey,
 	})
 }

@@ -1,0 +1,1 @@
+change: v2 stream C (draft, waiting for contract approval): agent-to-hub API document with every route and field marked fixed or proposed (v2/docs/agent-hub-api.md), JSON Schemas (v2/schemas/hub), and a test hub `jobctl serve-hub` with fault injection; Centrifuge is not implemented in the hub and nothing is built against the proposed items until the user approves them.

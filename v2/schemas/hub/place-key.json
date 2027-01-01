@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://imas.invalid/hub/place-key.json",
+  "title": "payload of a control-lane job of type place-key (proposed)",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "collectors": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "fluent-bit",
+          "otel-collector",
+          "alloy"
+        ]
+      }
+    },
+    "group_jwt": {
+      "type": "string",
+      "minLength": 10,
+      "maxLength": 8192
+    },
+    "key_id": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "not_after": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$"
+    }
+  },
+  "required": [
+    "collectors",
+    "group_jwt",
+    "key_id"
+  ]
+}

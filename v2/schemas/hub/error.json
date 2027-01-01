@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://imas.invalid/hub/error.json",
+  "title": "error body (proposed)",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "enum": [
+            "bad_request",
+            "identity_mismatch",
+            "unauthorized",
+            "forbidden",
+            "decommissioned",
+            "not_found",
+            "gone",
+            "conflict",
+            "payload_too_large",
+            "rate_limited",
+            "unavailable",
+            "token_used",
+            "token_expired",
+            "fingerprint_mismatch",
+            "continuity_mismatch",
+            "lease_lost",
+            "result_conflict",
+            "bad_signature",
+            "bad_proof",
+            "unknown_nonce",
+            "stale_message"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 500
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ]
+    }
+  },
+  "required": [
+    "error"
+  ]
+}

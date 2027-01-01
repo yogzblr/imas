@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://imas.invalid/hub/update-manifest.v1.json",
+  "title": "GET /v1/agent/desired-version 200 body: update.v1 (internal/updater.Update)",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "tenant": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,64}$"
+    },
+    "group": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,64}$"
+    },
+    "sealed": {
+      "$ref": "sealed.json"
+    }
+  },
+  "required": [
+    "version",
+    "tenant",
+    "group",
+    "sealed"
+  ]
+}
