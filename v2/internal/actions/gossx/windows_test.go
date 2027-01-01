@@ -34,8 +34,18 @@ type fakeHost struct {
 	featureCalls atomic.Int32
 }
 
-func (h *fakeHost) serviceRunning(n string) (bool, error) { return h.services[n][0], h.err }
-func (h *fakeHost) serviceEnabled(n string) (bool, error) { return h.services[n][1], h.err }
+func (h *fakeHost) serviceRunning(n string) (bool, error) {
+	if _, ok := h.services[n]; !ok && h.err == nil {
+		return false, errNoService
+	}
+	return h.services[n][0], h.err
+}
+func (h *fakeHost) serviceEnabled(n string) (bool, error) {
+	if _, ok := h.services[n]; !ok && h.err == nil {
+		return false, errNoService
+	}
+	return h.services[n][1], h.err
+}
 func (h *fakeHost) packages() ([]installedPackage, error) {
 	return h.pkgs, errors.Join(h.err, h.pkgErr)
 }
@@ -161,7 +171,10 @@ func TestWindowsChecks(t *testing.T) {
 		{true, one("service", "Up", "running: true\nenabled: true")},
 		{false, one("service", "Up", "running: false")},
 		{false, one("service", "Up", "enabled: false")},
-		{true, one("service", "Absent", "running: false\nenabled: false")},
+		{false, one("service", "Absent", "running: false\nenabled: false")},
+		{false, one("service", "Absent", "running: false")},
+		{false, one("service", "Absent", "enabled: false")},
+		{false, one("service", "Absent", "running: true")},
 		{true, "service:\n  alias:\n    name: Up\n    running: true\n"},
 
 		{true, one("package", "tool", "installed: true\nversions: [1.2.3]")},

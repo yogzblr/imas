@@ -209,6 +209,11 @@ func TestIRunSQLOtherDrivers(t *testing.T) {
 		t.Run(driver, func(t *testing.T) {
 			dsn := os.Getenv(env)
 			if dsn == "" {
+				for _, d := range strings.Split(os.Getenv("IMAS_REQUIRE_SQL"), ",") {
+					if strings.TrimSpace(d) == driver {
+						t.Fatal(env + " must be set")
+					}
+				}
 				t.Skip(env + " is not set")
 			}
 			e := New(t, "-allow", "run_sql")

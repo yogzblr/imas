@@ -41,10 +41,18 @@ func openService(name string, access uint32) (handle windows.Handle, found bool,
 	return s, true, nil
 }
 
+// notFound turns "not found, no error" into errNoService.
+func notFound(err error) error {
+	if err == nil {
+		return errNoService
+	}
+	return err
+}
+
 func (winHost) serviceRunning(name string) (bool, error) {
 	s, found, err := openService(name, windows.SERVICE_QUERY_STATUS)
 	if !found {
-		return false, err
+		return false, notFound(err)
 	}
 	defer windows.CloseServiceHandle(s)
 	var status windows.SERVICE_STATUS
@@ -59,7 +67,7 @@ func (winHost) serviceRunning(name string) (bool, error) {
 func (winHost) serviceEnabled(name string) (bool, error) {
 	s, found, err := openService(name, windows.SERVICE_QUERY_CONFIG)
 	if !found {
-		return false, err
+		return false, notFound(err)
 	}
 	defer windows.CloseServiceHandle(s)
 	var needed uint32

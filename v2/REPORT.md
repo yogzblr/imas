@@ -35,22 +35,22 @@ printed `0.-1s`. Linux is
 | # | Check | Linux | Windows | Notes |
 |---|---|---|---|---|
 | 1 | shell | pass | pass | |
-| 1 | run_as | pass | refused, by design | Windows has no `run_as`; such a job fails |
+| 1 | run_as | pass | refused, by decision | not supported on Windows (1 Jan 2027); the job fails, nothing runs; tested |
 | 1 | http | pass | pass | |
 | 1 | run_sql, PostgreSQL | pass | pass | real server |
-| 1 | run_sql, MySQL | pass | **not run** | real server on Linux CI only |
-| 1 | run_sql, SQL Server | **not run** | **not run** | no server; set `IMAS_TEST_MSSQL_DSN` |
-| 1 | goss | pass | pass | `port`, `package`, `service`, `mount`, `kernel-param` refused on Windows |
+| 1 | run_sql, MySQL | pass | pass | MySQL installed on the runner for the job; see `progress/W.md` |
+| 1 | run_sql, SQL Server | pass (container, amd64) | pass (Express) | see `progress/W.md` |
+| 1 | goss | pass | pass | `mount` and `kernel-param` refused on Windows; a missing service fails the check on both |
 | 1 | appdeploy run and plan | pass | pass | |
 | 1 | cancel | pass | pass | |
-| 1 | config, each collector | pass | **fakes only** | the real collectors were not run on Windows |
+| 1 | config, each collector | pass | pass | real collectors on Windows: CI job `Real collectors` |
 | 1 | update | pass | pass | |
 | 2 | bad and replayed jobs run nothing | pass | pass | |
 | 3 | timeout and cancel leave nothing | pass | pass | |
 | 4 | outside the allowlist runs nothing | pass | pass | |
 | 5 | secrets in no log, state or error | pass | pass | checked for the cases the tests make, not proven in general |
 | 6 | three hash vectors | pass | pass | |
-| 7 | real collectors | pass | **not run** | apply, keep last good, one failing does not affect the others |
+| 7 | real collectors | pass | pass | apply, keep last good, one failing does not affect the others |
 | 8 | bad signature, missing or extra file, old counter | pass | pass | |
 | 9 | update, all cases | pass | pass | including rollback and waiting for a job and a config apply |
 | 10 | service install, start, stop, uninstall | pass | pass | |
@@ -71,7 +71,7 @@ builds as artifacts), bytes:
 | updater | 10,863,838 | 10,105,002 | 11,159,552 |
 | jobctl (test tool) | 65,383,653 | 61,721,097 | 66,204,160 |
 
-arm64 is built and never run.
+arm64: CI job `Test (ubuntu-24.04-arm)` runs the whole suite on linux/arm64 (see `progress/W.md` for the result).
 
 ## Found and fixed at integration
 
@@ -114,8 +114,9 @@ Also not built:
 
 ## Not run or not checked
 
-- SQL Server (`run_sql`), MySQL on Windows.
-- Real collectors on Windows.
+- Stream W (pull request 362): SQL Server on arm64 (no image); the three
+  collectors on Windows through `agent serve` (only through the sync library's test);
+  Windows Server 2016, 2019 and 2022 (CI ran the runner's one version).
 - Kerberos for `winrm`; `doas`, `pbrun` and `su` against real hosts.
 - `winrm` from a Linux agent to a Windows host; `ssh` from a Windows agent to a
   real sshd.
@@ -124,7 +125,7 @@ Also not built:
   repository; OCI bundles against a real registry.
 - `-secret` with a successfully decrypted SOPS file (age is tested).
 - The access list of `updater.json` on Windows is not checked by the updater.
-- arm64 binaries.
+- arm64 on Windows (no runner).
 
 ## Open questions
 
