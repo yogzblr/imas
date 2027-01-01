@@ -17,11 +17,22 @@ Choices where `BUILD-2.md` is silent, and what the first values are.
 - The URL holds no credentials (refused). `credentials_file` is one line,
   `user:password`, read on every use and required to be private (`secfile`).
   Basic authentication only; NTLM and Kerberos proxies are not supported.
-- `ca_file` is for an `https://` proxy. Go checks the proxy's certificate
-  against the transport's roots, so the bundle is **added to the roots of that
-  transport**, which for the sync client means the pinned CA is no longer the
-  only one. The pinned CA stays the only one when no `ca_file` is set. Open
-  question 1.
+- `ca_file` is accepted **only when `url` is `https://`**; with an `http://`
+  proxy a `ca_file` is a configuration error (the agent refuses the file, and
+  `Load` refuses the setting). Go checks an https proxy's certificate against
+  the transport's own roots, so the bundle is **added to the roots of that
+  transport**. For the sync client, whose roots are otherwise exactly the one
+  pinned CA, this widens trust: any certificate signed by a CA in `ca_file` is
+  then also accepted for the sync server, not only for the proxy. The risk is
+  that whoever controls that CA (or the proxy's key, if it is a self-signed
+  proxy certificate used as the CA) can impersonate the sync server to the
+  agent and feed it configuration; the signature check on configuration files
+  still holds, so the attacker could withhold or replay (counters block
+  rollback) but not forge it. Keep `ca_file` to a CA that is used for the proxy
+  alone, and prefer a proxy certificate that chains to the pinned CA, in which
+  case no `ca_file` is needed. Without `ca_file`, or with an http proxy, or
+  without a proxy, the pool is exactly the pinned one. Tests: `internal/proxy`
+  `roots_test.go`, one for each case.
 - Loopback hosts are never proxied (`golang.org/x/net/http/httpproxy`).
 - Jobs: the executor child gets `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` (both
   cases) and nothing else from the agent. The URL in the child's environment
@@ -73,8 +84,8 @@ values (the agent refuses the file otherwise), so that a job is stopped by its
 own limit and never by the core's.
 
 - The job envelope (`job.v1`) has only `timeout_seconds`. "Limits from the job
-  envelope" is therefore read as the agent's settings for every executor; a
-  per-job memory field would change the wire format. Open question 2.
+  envelope" is therefore read as the agent's settings for every executor.
+  `job.v1` is unchanged, by decision.
 - Linux, systemd unit (written by `agent service install`): `Delegate=yes`,
   `MemoryAccounting`, `TasksAccounting`, `CPUAccounting`, `TasksMax`,
   `CPUQuota`, and `MemoryMax` where systemd is 231 or later **and** the host
@@ -172,34 +183,46 @@ written atomically.
 
 ## Job files
 
-Files the agent writes during a job, and where:
+Every file the agent writes during a job, who reads it, and what is done. The
+rule: a file that only an external child process can read (and cannot be
+given the data otherwise) may stay clear inside the job directory; a file that
+the agent's own process or a linked library reads is kept in memory, or
+encrypted with the in-memory key, or deleted right after use.
 
-| File | Holds | Where | Protection |
+| File | Who reads it | State | Why |
 |---|---|---|---|
-| `seen/<job>.<attempt>` | nothing (claim) | state dir | 0600 |
-| `seen/<job>.<attempt>.cancel` | nothing | state dir | 0600 |
-| `joblocks/<job>-<attempt>`, `.gate` | nothing | state dir | 0600 |
-| job directory | what the job's own tools write | jobs root | 0700, root 0711 or tmpfs; Windows: DACL SYSTEM, Administrators, service account only |
-| result in outbox (`.result-*` then renamed) | the sealed, signed result | outbox | already encrypted to the result key |
-| `.selftest-*` | nothing | state dir | removed at once |
-| `health.json`, `agent-stats.json`, `configsync/state.json` | versions, counts, hashes | state dir | 0600 |
-| repository chart archive (`chart.tgz`) | payload content | appdeploy tmp dir | **encrypted** with the job key (`internal/jobcrypt`) |
-| repository `index.yaml` | public metadata | appdeploy tmp dir | clear: helm reads it by path |
-| gossfile | the spec of the job | job dir | **clear**: goss reads it by path |
-| extracted bundle, `work/`, `tmp/` | what steps read | job dir | **clear**: the steps' own tools read them |
-| Helm OCI chart cache | payload content | helm's cache in the job dir | **clear**: written by helm |
-| PowerShell scripts for a remote step | payload content | job dir | **clear**: PowerShell reads them |
+| `seen/<job>.<attempt>`, `.cancel`, `joblocks/*`, `.gate`, `.selftest-*` | the agent | clear, **empty** | they carry no content, only their existence |
+| `health.json`, `agent-stats.json`, `exit-note`, `configsync/state.json` | the agent, the updater | clear | versions, counts, hashes, no payload or output |
+| result in the outbox (`.result-*`, renamed) | the hub | sealed and signed by the result protocol | already encrypted to the result key |
+| **gossfile** | the agent's own loader (`internal/actions/gossx/load.go`, which replaces goss's) | **not on disk**: kept in memory | was written to the job directory; the loader reads it from memory now. Test `nodisk_test.go` |
+| **repository chart archive** `chart.tgz` | the agent (`loader.LoadArchive`) | **encrypted** with the job key | payload content. Test `chartsealed_test.go` checks the bytes on disk are not the chart and are read back only through `jobcrypt` |
+| **repository `index.yaml`** | helm's `LoadIndexFile`, by path, in this process | clear, **deleted right after use** (also when the fetch fails) | a library that reads by path; public repository metadata. Test `cleanup_test.go` |
+| **Helm OCI pull** (`RepositoryCache`, `ContentCache`) | helm, in this process, which writes the chart there | clear, **deleted right after the chart is loaded** (also when the pull fails) | helm writes these itself; the agent cannot give helm another place to put them. Test `cleanup_test.go` |
+| `registry.json` | helm's registry client | never written: the agent does not log in to registries | |
+| PowerShell script of a remote `windows_shell` step | `powershell.exe`, a child | clear in the work directory, deleted when the step ends | only the external program can read it; it is passed by file so that it does not show in a process list |
+| files a step writes to a destination (`file`, `template`, `download` temp files) | the job's own target | clear | they are the deliverable of the job: the content has to arrive in clear at its destination |
+| extracted **bundle**, `work/`, `tmp/` | both the appdeploy engine (manifests, workflows, templates) **and** the external programs that steps start (scripts, kubectl manifests, values files) | **clear in the job directory, not changed** | see "Not done" below |
 
-The job key is 256 random bits made when the executor child starts, held in
-memory, never written. The child runs one job, so the key belongs to one job.
-A file written under it cannot be read after the process exits. Format: a
-per-file salt, then AES-256-GCM chunks of 64 KiB whose nonce is the chunk
-number and whose additional data marks the final chunk, so that a file cut at
-a chunk boundary is refused.
+Not done, because it needs a large change: the extracted bundle. The bundle
+arrives in memory and is unpacked to a directory; the appdeploy engine reads
+`manifest.yaml`, workflows and templates from that directory by path, and the
+steps run external programs that read the same tree. Splitting what only the
+engine reads (and keeping it in memory or sealed) from what the programs read
+would mean changing the engine's file access throughout `internal/appdeploy`
+(engine, template loader, every action that takes a path), which is a
+redesign and not a hardening step. The directory is protected as the rest of
+the job directory is: 0700 below a 0711 root that is a size-capped tmpfs on
+Linux, a restricted DACL on Windows, swept at start, deleted when the job ends.
 
-Not encrypted, and why: the files marked clear are ones that another program
-or a library reads by path. Whether goss's spec and Helm's OCI cache count as
-"an external tool" is open question 3.
+The key. `internal/jobcrypt` makes 256 random bits the first time it is used
+in a process and keeps them in memory only; they are never written anywhere.
+**The key is per process.** The executor child is a new process for every job
+(`SelfExecutor`), so in the agent as shipped the key is per job. It is not per
+job in code that runs an executor inside the agent process (the tests do), where
+one key serves the process. A file written under it cannot be read after the
+process exits. Format: a per-file salt, then AES-256-GCM chunks of 64 KiB whose
+nonce is the chunk number and whose additional data marks the final chunk, so
+that a file cut at a chunk boundary is refused.
 
 Sweep: removes only entries of the jobs root; skips a directory whose job is
 running (in this process through `active`, in another through its lock file) or

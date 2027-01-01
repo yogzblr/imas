@@ -32,6 +32,9 @@ func fetchRepoChart(ctx context.Context, ref chartRef, dir string) (string, erro
 		return "", errors.New("repo_url is not a URL")
 	}
 	indexFile := filepath.Join(dir, "index.yaml")
+	// helm reads the index by path, so it is in clear; it is gone as soon as
+	// it has been read.
+	defer os.Remove(indexFile)
 	if _, err := fetchHTTPS(ctx, indexURL, indexFile, maxIndex, false); err != nil {
 		return "", fmt.Errorf("repository index: %w", err)
 	}

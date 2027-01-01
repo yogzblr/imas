@@ -1,12 +1,15 @@
 package gossx
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/goss-org/goss"
 	"go.yaml.in/yaml/v3"
@@ -39,6 +42,25 @@ type refusedError struct{ msg string }
 
 func (e *refusedError) Error() string { return e.msg }
 
+// memSpecs holds gossfiles that are given as text, by the name under which
+// the loader is asked for them. The job's gossfile is kept here, in memory,
+// and is never written to disk: the loader is the agent's own code and is the
+// only reader.
+var memSpecs sync.Map
+
+// keepSpec stores text and returns the name to pass to load. The name is not
+// a path that exists, so a relative "gossfile:" include in it finds nothing,
+// as it did when the file lived in an empty temporary directory.
+func keepSpec(text string) string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	name := "memory-" + hex.EncodeToString(b[:]) + string(filepath.Separator) + "goss.yaml"
+	memSpecs.Store(name, text)
+	return name
+}
+
+func dropSpec(name string) { memSpecs.Delete(name) }
+
 func load(goos, spec, inlineVars string) (*loaded, error) {
 	filter, err := goss.NewTemplateFilter("", inlineVars)
 	if err != nil {
@@ -52,8 +74,11 @@ func load(goos, spec, inlineVars string) (*loaded, error) {
 const maxDepth = 50
 
 func (l loader) file(path string, depth int) (*loaded, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
+	var data []byte
+	var err error
+	if text, ok := memSpecs.Load(path); ok {
+		data = []byte(text.(string))
+	} else if data, err = os.ReadFile(path); err != nil {
 		return nil, fmt.Errorf("file error: %w", err)
 	}
 	data, err = l.filter(data)

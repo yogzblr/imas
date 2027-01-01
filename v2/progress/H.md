@@ -18,7 +18,7 @@
   `ErrWatchdog` so the service manager restarts the agent.
 - Self-report: full `agent_stats`, `restarts` and `last_exit` kept on disk,
   `agent exit-note` for systemd, a note from the updater.
-- Job files: list of every file written, `internal/jobcrypt` (per-job key in
+- Job files: table of every file written and who reads it (contract-H.md), `internal/jobcrypt` (per-process key in
   memory), repository chart archive encrypted, Windows ACL on the jobs root,
   sweep cases tested, linked root refused.
 - Details and first values: `docs/contract-H.md`.
