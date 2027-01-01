@@ -149,9 +149,16 @@ func waitHTTP(t *testing.T, method, url string, want int) {
 
 func hotReloadCount(t *testing.T, port int) int {
 	t.Helper()
-	resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/api/v2/reload", port))
-	if err != nil {
-		t.Fatal(err)
+	// Fluent Bit's HTTP server is down for a moment while it reloads.
+	var resp *http.Response
+	var err error
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+		if resp, err = http.Get(fmt.Sprintf("http://127.0.0.1:%d/api/v2/reload", port)); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal(err)
+		}
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
