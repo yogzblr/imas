@@ -18,7 +18,7 @@ Integration branch: v2-agent2 (from origin/main ceb73bea). Plan: v2/BUILD-2.md.
 ## Streams
 | Stream | Branch | PR | CI | Review | Notes |
 |---|---|---|---|---|---|
-| H | v2/H | #363 (draft) | green (all checks, incl. Windows, arm64, licences) | in progress (independent subagent) | not merged; 3 open questions to user |
+| H | v2/H | #363 (draft) | green (all checks, incl. Windows, arm64, licences) | round 1 of 3: no code blockers, but unmasked child stderr/output, exit-note issues sent back; encryption scope awaits user (H3) | not merged; 3 open questions to user |
 | W | v2/W | - | - | - | running |
 
 ## Open questions for the user
