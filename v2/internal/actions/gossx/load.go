@@ -48,13 +48,15 @@ func (e *refusedError) Error() string { return e.msg }
 // only reader.
 var memSpecs sync.Map
 
-// keepSpec stores text and returns the name to pass to load. The name is not
-// a path that exists, so a relative "gossfile:" include in it finds nothing,
-// as it did when the file lived in an empty temporary directory.
+// keepSpec stores text and returns the name to pass to load. The name is in a
+// directory that does not exist, so a relative "gossfile:" include in it finds nothing
+// in it, as it did when the file lived in an empty temporary directory.
 func keepSpec(text string) string {
 	var b [8]byte
 	_, _ = rand.Read(b[:])
-	name := "memory-" + hex.EncodeToString(b[:]) + string(filepath.Separator) + "goss.yaml"
+	// Under the temporary directory, as the file was, so that an include
+	// such as "../other.yaml" means what it did.
+	name := filepath.Join(os.TempDir(), "imas-goss-"+hex.EncodeToString(b[:]), "goss.yaml")
 	memSpecs.Store(name, text)
 	return name
 }
