@@ -19,7 +19,7 @@ Integration branch: v2-agent2 (from origin/main ceb73bea). Plan: v2/BUILD-2.md.
 | Stream | Branch | PR | CI | Review | Notes |
 |---|---|---|---|---|---|
 | H | v2/H | #363 (draft) | green (all checks, incl. Windows, arm64, licences) | round 1 of 3: no code blockers, but unmasked child stderr/output, exit-note issues sent back; encryption scope awaits user (H3) | not merged; 3 open questions to user |
-| W | v2/W | #362 (draft) | green before rework | review stopped; will restart after rework | sent back: remove Windows run_as by user decision |
+| W | v2/W | #362 (draft) | green before rework | new independent review running on 811e0cfd (CI green, 16 pass) | run_as removed per user decision; refusal tests added |
 
 ## Open questions for the user
 H1. https proxy `ca_file` must be added to the transport roots (Go uses one pool), widening the sync client's pinned CA. Accept?
