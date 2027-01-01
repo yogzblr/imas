@@ -1,11 +1,31 @@
-# Stream C: agent-to-hub contract and test hub
-
-Branch v2/C, draft pull request into v2-agent2. Choices in `docs/contract-C.md`.
+# Stream C: the appdeploy engine and local actions
 
 ## Done
-- `docs/agent-hub-api.md`: every route and field marked fixed or proposed; closing list of 36 proposed items; six questions.
-- `schemas/hub/*.json` (23) and package `hubschema`; tests in `schemas/hub`.
-- `jobctl serve-hub`, `enrol-token`, `hub-keys`; tests in `cmd/jobctl/hub_test.go` run a real client against the hub over mTLS: enrolment, idempotence, token reuse, bad proof, manual decision, verified binding, renewal, expiry by hub clock and grace renewal, decommission, jobs, lease, result retry after a lost response, faults, health, key-set rollover. Two tests check that every route and every proposed tag is in the document.
 
-## Not verified / faked
-See the document, "What the test hub fakes or does not do". Main points: no Centrifuge; cloud binding not verified; jobctl-init certificates use the agent's separate signing key; no agent code has used these routes; CI result in the pull request.
+- Bundle sources `inline`, `url`, `git`, `oci`; pins checked before unpacking;
+  tar and zip extraction that cannot leave the destination.
+- Manifest, parameters (types, defaults, secrets), workflow parsing, DAG with
+  layers and cycle detection, parallel jobs under `parallelism`, step retries,
+  timeouts, `ignore_errors`, outputs, cancel, deadline.
+- Two-pass Jinja2 rendering (gonja) with the filters of `BUILD.md`, alternative
+  delimiters, no file access from templates, and a guard that keeps secrets and
+  unsafe values out of the workflow text.
+- Local actions: `shell`, `http` and `run_sql` (calling stream B), `download`,
+  `file`, `git`, `template`, `config-patch`.
+- Plan walk (no step runs; `Planner` actions are asked what they would change).
+- Tests: unit and fake-action tests in every package, run on Linux (with
+  `-race`) and Windows by `.github/workflows/v2-appdeploy.yml`; the example
+  bundle in `examples/C/` runs as a test.
+
+## Not done, or not proven
+
+- End-to-end Windows jobs: stream I (jobs cannot run on Windows before stream A).
+  See the PR for the list.
+- `http` and `run_sql` steps need stream B; until then they fail with "not built".
+- `oci` is tested against a local fake registry only.
+- `git` over https and `download` against a real server are not tested; the
+  tests use a local TLS server and local repositories.
+- (fixed) the `appdeploy` row of `TestUnbuiltFails` in `internal/agent` was removed, since the stub it tested is replaced.
+- The licence check (`scripts/licenses.sh check`) needs hosts this session could
+  not reach; CI runs it. `go mod tidy` is stream I's: `go-digest` and
+  `image-spec` are now imported directly and are still marked `// indirect`.
