@@ -128,25 +128,41 @@ written atomically.
 - `update`: the updater writes a note (`exit-note`, beside the lock file)
   before it stops the service, both for an update and for a rollback.
 - `limit`: systemd runs `agent exit-note` (`ExecStopPost`), which writes a
-  `limit` note when `$SERVICE_RESULT` is `oom-kill` or `resources`. **Linux with
-  systemd 232 or later only.** On Windows a kill by the Job Object limit cannot
-  be told from a crash and is reported as `crash`.
-- **systemd before 232 (RHEL 7's 219, SLES 12's 228) sets no `$SERVICE_RESULT`.**
-  No other signal works there that is not also set by a job that was killed for
-  its own limit (a parent cgroup's OOM counters can include kills in its children) or missing on
-  the RHEL 7 kernel (3.10 has no `oom_kill` counter). So on those hosts a kill
-  by the service memory limit is reported as `crash`, and `agent exit-note`
-  writes an `undetectable` note, after which `agent_stats.problems` carries
-  `limit_exit_undetectable` on every later report. The agent does not claim
-  `limit` there.
-- A note is `{reason, at, boot}` and is used once. It counts only if it is from
-  this boot, not older than 10 minutes and not from the future, and only for
-  endings it can explain (`update` for a stop or a stop that had to be
-  killed, `limit` for a crash; never over `watchdog`). The updater deletes its
-  note when the stop fails; a running agent deletes a note older than 10 minutes
-  on each health tick; `Begin` deletes whatever it finds. So a note left by a
-  stop that did not happen cannot relabel a later crash, except one that
-  comes within 10 minutes of it.
+  `limit` note when `$SERVICE_RESULT` is `oom-kill` or `resources`. On
+  Windows a kill by the Job Object limit cannot be told from a crash and is
+  reported as `crash`.
+- Which systemd can tell a kill by the service memory limit:
+
+  | systemd | `$SERVICE_RESULT` in ExecStopPost | exit-note writes | kill by the limit is reported as |
+  |---|---|---|---|
+  | before 232 (RHEL 7's 219, SLES 12's 228) | not set | `undetectable` | `crash` |
+  | 232 to 242 (RHEL 8's 239, Ubuntu 18.04's 237) | set, but an OOM kill is `signal` | `undetectable` for `signal` | `crash` |
+  | 243 and later (Ubuntu 22.04's 249) | `oom-kill` | `limit` | `limit` |
+
+  Where it cannot tell, `agent_stats.problems` carries
+  `limit_exit_undetectable` on every later report, and the agent does not claim
+  `limit`. No other signal works on those hosts: a parent cgroup's OOM
+  counters can include kills in its children (a job that was killed for its own
+  limit), and the RHEL 7 kernel (3.10) has no `oom_kill` counter. Any
+  `signal` ending, not only an OOM kill, sets the marker on 232 to 242.
+  `resources` is taken as `limit` as well.
+- A note is `{reason, at, boot, no_verdict}` and is used once. It counts only
+  if it is from this boot, not older than 10 minutes and not from the future,
+  and only for endings it can explain (`update` for a stop or a stop that had
+  to be killed, `limit` for a crash; never over `watchdog`). Notes are ranked
+  `update` over `limit` over `undetectable`, and a fresh note is never replaced
+  by a weaker one: on systemd 219 the updater writes `update`, then
+  `exit-note` runs with no verdict, and the note stays `update` with
+  `no_verdict` set, so the next start reports `last_exit` `update` and still
+  reports `limit_exit_undetectable`. A stale note is replaced. The updater
+  deletes its note when the stop fails; a running agent deletes a note older
+  than 10 minutes on each health tick; `Begin` deletes whatever it finds. So a
+  note left by a stop that did not happen cannot relabel a later crash, except
+  one that comes within 10 minutes of it.
+- If the soft watchdog must restart the agent and cannot take the agent lock
+  (for any reason but the agent stopping), it logs the error once per distinct
+  error, tries again at the next tick, and the report says
+  `problems: ["watchdog_lock_failed"]`.
 - If the stats file cannot be kept (the state directory is not writable) the
   agent logs it, carries on with a tracker that keeps nothing on disk, and the
   report says `problems: ["stats_file"]`; `restarts` and `last_exit` are then

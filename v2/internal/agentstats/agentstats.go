@@ -96,6 +96,34 @@ type note struct {
 	Reason string `json:"reason"`
 	At     int64  `json:"at"` // Unix seconds
 	Boot   string `json:"boot"`
+	// NoVerdict is set when the service manager gave no verdict on how the
+	// service ended although a stronger note is kept (see WriteNoteAt).
+	NoVerdict bool `json:"no_verdict,omitempty"`
+}
+
+// rank orders the notes: an update is known because the updater did it, a
+// limit because systemd said so, and "undetectable" says only that nothing is
+// known. A weaker note never replaces a stronger one.
+func rank(reason string) int {
+	switch reason {
+	case Update:
+		return 3
+	case Limit:
+		return 2
+	case Undetectable:
+		return 1
+	}
+	return 0
+}
+
+// parseNote returns the note in data if it is one this boot and recent.
+func parseNote(data []byte, now time.Time) (note, bool) {
+	var n note
+	if json.Unmarshal(data, &n) != nil || n.Boot != bootID() || rank(n.Reason) == 0 {
+		return n, false
+	}
+	age := now.Sub(time.Unix(n.At, 0))
+	return n, age >= -time.Minute && age <= NoteTTL
 }
 
 // bootID identifies this boot of the machine; "" where it is not known.
@@ -105,12 +133,29 @@ var bootID = readBootID
 // "limit" and "undetectable" are taken; a clean stop needs no note.
 func WriteNote(lockFile, reason string) error { return WriteNoteAt(lockFile, reason, time.Now()) }
 
-// WriteNoteAt is WriteNote with the time to record.
+// WriteNoteAt is WriteNote with the time to record. A fresh, valid note of
+// the same boot is not replaced by a weaker one: the updater's "update" stays
+// when systemd 219's exit-note, which has no verdict, runs after the stop. The
+// missing verdict is then kept in the same note (NoVerdict) so that it is still
+// reported.
 func WriteNoteAt(lockFile, reason string, at time.Time) error {
-	if reason != Update && reason != Limit && reason != Undetectable {
+	if rank(reason) == 0 {
 		return nil
 	}
-	data, err := json.Marshal(note{Reason: reason, At: at.Unix(), Boot: bootID()})
+	n := note{Reason: reason, At: at.Unix(), Boot: bootID()}
+	if old, err := os.ReadFile(NotePath(lockFile)); err == nil {
+		if prev, ok := parseNote(old, at); ok {
+			if rank(prev.Reason) >= rank(reason) {
+				n = prev
+			} else {
+				n.NoVerdict = prev.NoVerdict || prev.Reason == Undetectable
+			}
+			if reason == Undetectable {
+				n.NoVerdict = true
+			}
+		}
+	}
+	data, err := json.Marshal(n)
 	if err != nil {
 		return err
 	}
@@ -121,28 +166,21 @@ func WriteNoteAt(lockFile, reason string, at time.Time) error {
 // nothing is to be explained.
 func RemoveNote(lockFile string) { _ = os.Remove(NotePath(lockFile)) }
 
-// readNote returns the note's reason if it is one this boot and recent. The
-// file is always removed: a note is used once.
-func readNote(dir string, now time.Time) string {
+// readNote returns the note's reason if it is one this boot and recent, and
+// whether the service manager gave no verdict. The file is always removed: a
+// note is used once.
+func readNote(dir string, now time.Time) (reason string, noVerdict bool) {
 	path := filepath.Join(dir, noteName)
 	data, err := os.ReadFile(path)
 	_ = os.Remove(path)
 	if err != nil {
-		return ""
+		return "", false
 	}
-	var n note
-	if json.Unmarshal(data, &n) != nil || n.Boot != bootID() {
-		return ""
+	n, ok := parseNote(data, now)
+	if !ok {
+		return "", false
 	}
-	age := now.Sub(time.Unix(n.At, 0))
-	if age < -time.Minute || age > NoteTTL {
-		return ""
-	}
-	switch n.Reason {
-	case Update, Limit, Undetectable:
-		return n.Reason
-	}
-	return ""
+	return n.Reason, n.NoVerdict || n.Reason == Undetectable
 }
 
 // DropStaleNote removes a note that is too old to be used. A running agent
@@ -178,7 +216,7 @@ func Begin(lockFile string, now func() time.Time) (*Tracker, error) {
 	if err != nil && !first {
 		return nil, err
 	}
-	n := readNote(t.dir, now())
+	n, noVerdict := readNote(t.dir, now())
 	if !first {
 		// A damaged file is taken as a crash with an unknown count.
 		if json.Unmarshal(data, &prev) != nil {
@@ -203,7 +241,7 @@ func Begin(lockFile string, now func() time.Time) (*Tracker, error) {
 		t.last = &reason
 		t.rec.Restarts = prev.Restarts + 1
 	}
-	t.rec.NoLimitExit = prev.NoLimitExit || n == Undetectable
+	t.rec.NoLimitExit = prev.NoLimitExit || noVerdict
 	t.rec.Running = true
 	return t, t.save()
 }

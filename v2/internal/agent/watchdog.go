@@ -23,6 +23,10 @@ type watchdog struct {
 	sample   func() (rss int64, handles int)
 	every    time.Duration
 	now      func() time.Time
+	// onError is told when the lock could not be taken for a reason other
+	// than the agent stopping. The watchdog then tries again at the next
+	// tick, and tells again only when the error changes.
+	onError func(error)
 }
 
 // Enabled is false when no threshold is set.
@@ -58,6 +62,7 @@ func (w *watchdog) Wait(ctx context.Context) *lock.Lock {
 	t := time.NewTicker(every)
 	defer t.Stop()
 	var since time.Time
+	var lastErr string
 	for {
 		select {
 		case <-ctx.Done():
@@ -80,7 +85,14 @@ func (w *watchdog) Wait(ctx context.Context) *lock.Lock {
 		// Waits for running jobs and keeps new ones out.
 		l, err := lock.Exclusive(ctx, w.lockFile)
 		if err != nil {
-			return nil
+			if ctx.Err() != nil {
+				return nil
+			}
+			if w.onError != nil && (lastErr == "" || lastErr != err.Error()) {
+				w.onError(err)
+			}
+			lastErr = err.Error()
+			continue
 		}
 		return l
 	}

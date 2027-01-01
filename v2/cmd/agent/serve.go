@@ -66,9 +66,9 @@ func exitNoteCmd(args []string) error {
 }
 
 // exitNoteReason is the note to write for the verdict systemd gives in
-// $SERVICE_RESULT. Without the variable (systemd before 232) the verdict is
-// unknown, a kill by the memory limit cannot be told from a crash, and the
-// note says so instead of guessing.
+// $SERVICE_RESULT. Without the variable (systemd before 232), or with "signal"
+// (232 to 242), the verdict is unknown, a kill by the memory limit cannot be
+// told from a crash, and the note says so instead of guessing.
 func exitNoteReason(lookup func(string) (string, bool)) string {
 	res, ok := lookup("SERVICE_RESULT")
 	switch {
@@ -76,6 +76,11 @@ func exitNoteReason(lookup func(string) (string, bool)) string {
 		return agentstats.Undetectable
 	case res == "oom-kill" || res == "resources":
 		return agentstats.Limit
+	case res == "signal":
+		// systemd 232 to 242 sets SERVICE_RESULT but reports an OOM kill as
+		// a plain "signal" (oom-kill came with 243). A kill by signal may be
+		// the memory limit or anything else: unknown, and said so.
+		return agentstats.Undetectable
 	}
 	return ""
 }

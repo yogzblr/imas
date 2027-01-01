@@ -29,6 +29,10 @@ const (
 	healthEvery = 10 * time.Second
 )
 
+// statsHook, if set, is given the tracker at start; tests use it to read the
+// report.
+var statsHook func(*agentstats.Tracker)
+
 // watchEvery is how often the soft watchdog looks; tests shorten it.
 var watchEvery = 10 * time.Second
 
@@ -61,6 +65,9 @@ func Serve(ctx context.Context, c Config, run Executor, log *joblog.Logger) erro
 		stats = agentstats.Memory(nil)
 		stats.Problem("stats_file")
 	}
+	if statsHook != nil {
+		statsHook(stats)
+	}
 	limits := c.limits()
 	unapplied = stats.LimitsNotApplied
 	stats.LimitsNotApplied(applyServiceLimits(limits)...)
@@ -91,7 +98,13 @@ func Serve(ctx context.Context, c Config, run Executor, log *joblog.Logger) erro
 	}
 	// The soft watchdog ends the agent, between jobs, on a sustained breach.
 	var watchdogLock *lock.Lock
-	wd := &watchdog{limits: limits, lockFile: lockFile, sample: agentstats.Process, every: watchEvery}
+	wd := &watchdog{limits: limits, lockFile: lockFile, sample: agentstats.Process, every: watchEvery,
+		onError: func(err error) {
+			// The agent is over its threshold and cannot be restarted between
+			// jobs: that is said in the log and in the report.
+			log.Log(joblog.Event{Scope: joblog.ScopeAgent, Phase: joblog.Failed, Err: fmt.Errorf("watchdog: cannot take the agent lock to restart: %w", err)})
+			stats.Problem("watchdog_lock_failed")
+		}}
 	if wd.Enabled() {
 		wg.Add(1)
 		go func() {

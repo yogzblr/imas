@@ -18,8 +18,8 @@ func TestExitNoteReason(t *testing.T) {
 		"oom kill":                     {map[string]string{"SERVICE_RESULT": "oom-kill"}, agentstats.Limit},
 		"resources":                    {map[string]string{"SERVICE_RESULT": "resources"}, agentstats.Limit},
 		"success":                      {map[string]string{"SERVICE_RESULT": "success"}, ""},
-		"signal":                       {map[string]string{"SERVICE_RESULT": "signal"}, ""},
-		"exit code":                    {map[string]string{"SERVICE_RESULT": "exit-code"}, ""},
+		"signal (232 to 242: an OOM kill looks like this)": {map[string]string{"SERVICE_RESULT": "signal"}, agentstats.Undetectable},
+		"exit code": {map[string]string{"SERVICE_RESULT": "exit-code"}, ""},
 	} {
 		if got := exitNoteReason(env(tc.env)); got != tc.want {
 			t.Errorf("%s: %q, want %q", name, got, tc.want)
