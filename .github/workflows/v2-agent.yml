@@ -2,10 +2,10 @@ name: v2 agent
 
 on:
   push:
-    branches: [main, v2-agent]
+    branches: [main, v2-agent, v2-agent2]
     paths: ["v2/**", ".github/workflows/v2-agent.yml"]
   pull_request:
-    branches: [main, v2-agent]
+    branches: [main, v2-agent, v2-agent2]
     paths: ["v2/**", ".github/workflows/v2-agent.yml"]
 
 permissions:
