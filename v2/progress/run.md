@@ -18,6 +18,10 @@ Integration branch: v2-agent2 (from origin/main ceb73bea). Plan: v2/BUILD-2.md.
 ## Streams
 | Stream | Branch | PR | CI | Review | Notes |
 |---|---|---|---|---|---|
+| H | v2/H | #363 (draft) | green (all checks, incl. Windows, arm64, licences) | in progress (independent subagent) | not merged; 3 open questions to user |
+| W | v2/W | - | - | - | running |
 
 ## Open questions for the user
-(none)
+H1. https proxy `ca_file` must be added to the transport roots (Go uses one pool), widening the sync client's pinned CA. Accept?
+H2. Per-job memory field in job.v1 would be a wire-format change; H currently takes executor limits from agent settings. Want it? (Not done without your yes.)
+H3. Do goss spec file and Helm OCI cache count as "external tool" files that may stay clear?
