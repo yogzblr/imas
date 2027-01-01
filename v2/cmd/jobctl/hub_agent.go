@@ -19,7 +19,7 @@ import (
 	"github.com/yogzblr/imas/v2/internal/canon"
 	"github.com/yogzblr/imas/v2/internal/configsync"
 	"github.com/yogzblr/imas/v2/internal/envelope"
-	"github.com/yogzblr/imas/v2/schemas/hub"
+	hubschema "github.com/yogzblr/imas/v2/schemas/hub"
 )
 
 func pemDecode(s, typ string) ([]byte, error) {

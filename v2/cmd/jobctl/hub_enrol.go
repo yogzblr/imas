@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/yogzblr/imas/v2/schemas/hub"
+	hubschema "github.com/yogzblr/imas/v2/schemas/hub"
 )
 
 func init() {

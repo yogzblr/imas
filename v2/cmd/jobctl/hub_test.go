@@ -24,7 +24,7 @@ import (
 	"github.com/yogzblr/imas/v2/internal/agent"
 	"github.com/yogzblr/imas/v2/internal/canon"
 	"github.com/yogzblr/imas/v2/internal/envelope"
-	"github.com/yogzblr/imas/v2/schemas/hub"
+	hubschema "github.com/yogzblr/imas/v2/schemas/hub"
 )
 
 type hubEnv struct {

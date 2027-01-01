@@ -24,7 +24,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/yogzblr/imas/v2/schemas/hub"
+	hubschema "github.com/yogzblr/imas/v2/schemas/hub"
 )
 
 // serve-hub is a local stand-in for the hub side of docs/agent-hub-api.md. It
