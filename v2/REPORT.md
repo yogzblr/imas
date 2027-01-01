@@ -35,7 +35,7 @@ printed `0.-1s`. Linux is
 | # | Check | Linux | Windows | Notes |
 |---|---|---|---|---|
 | 1 | shell | pass | pass | |
-| 1 | run_as | pass | pass (LocalSystem, local account) | S4U logon, CI job `run_as as LocalSystem`; see `progress/W.md` |
+| 1 | run_as | pass | refused, by decision | not supported on Windows (1 Jan 2027); the job fails, nothing runs; tested |
 | 1 | http | pass | pass | |
 | 1 | run_sql, PostgreSQL | pass | pass | real server |
 | 1 | run_sql, MySQL | pass | pass | MySQL installed on the runner for the job; see `progress/W.md` |
@@ -114,8 +114,7 @@ Also not built:
 
 ## Not run or not checked
 
-- Stream W (pull request 362): `run_as` on a domain account, a managed service account, or an
-  agent that is not LocalSystem succeeding; SQL Server on arm64 (no image); the three
+- Stream W (pull request 362): SQL Server on arm64 (no image); the three
   collectors on Windows through `agent serve` (only through the sync library's test);
   Windows Server 2016, 2019 and 2022 (CI ran the runner's one version).
 - Kerberos for `winrm`; `doas`, `pbrun` and `su` against real hosts.

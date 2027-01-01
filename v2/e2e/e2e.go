@@ -53,12 +53,6 @@ func Exe(path string) string {
 // binaries builds the three programs once for the whole test run; linking them
 // for every test costs more than the tests. RemoveBinaries deletes them.
 var binaries = sync.OnceValues(func() (string, error) {
-	// IMAS_E2E_BIN names a directory of ready built agent, jobctl and updater,
-	// for a test binary that runs where there is no Go toolchain (as
-	// LocalSystem, for run_as on Windows). It is never removed.
-	if dir := os.Getenv("IMAS_E2E_BIN"); dir != "" {
-		return dir, nil
-	}
 	dir, err := os.MkdirTemp("", "imas-e2e-bin-")
 	if err != nil {
 		return "", err

@@ -43,7 +43,6 @@ type userSwitch struct {
 	name, home string
 	uid, gid   uint32
 	groups     []uint32
-	plat       any // platform data: on Windows the account's SID and logon token
 }
 
 // useCgroups is false only in tests of the way without them.

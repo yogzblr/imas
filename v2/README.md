@@ -252,7 +252,7 @@ jobctl serve-sync -backend demo\backend.json -set demo\set.json
 agent serve -config demo\agent.json     # in a second window
 ```
 
-`run_as` on Windows needs the agent to run as LocalSystem (see `docs/contract-W.md`); otherwise the job fails with `user_switch_failed`.
+`run_as` is not supported on Windows, by decision (1 January 2027): such a job fails with `user_switch_failed` and nothing runs.
 
 Service and update. This installs a service called `imas-agent`, updates it,
 and removes it again:

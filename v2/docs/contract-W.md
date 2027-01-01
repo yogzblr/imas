@@ -2,29 +2,13 @@
 
 Choices made where `BUILD-2.md` says nothing. Each is the narrower one.
 
-## run_as on Windows
+## run_as on Windows: not supported
 
-- **How the account's logon is obtained: no password is stored or asked for.**
-  The agent service runs as LocalSystem (SeTcbPrivilege). It registers as a
-  logon process with the Local Security Authority and asks for a
-  Service-for-User (S4U, MSV1_0) network logon of the named account. The token
-  is made primary and the child is created with it (`CreateProcessAsUser`)
-  inside the job's Job Object. The token carries no network credentials, so the
-  job cannot reach other machines as that account.
-- `run_as` names a user account (`name`, `DOMAIN\name`, `name@domain`). A name
-  that does not exist, or is a group or other kind of account: `invalid_user`.
-  The agent's own account: no switch. Anything the agent cannot do (not
-  LocalSystem, account disabled, locked or expired, no right to log on from the
-  network): `user_switch_failed`, and nothing runs. There is no fallback to the
-  agent's rights.
-- The job directory gets a protected access list: the account and LocalSystem,
-  full control, inherited; nobody else. Traversal to it uses the normal
-  bypass-traverse right.
-- The account must be able to run the agent binary (executor child): the
-  install directory needs read and execute for it.
-- Not verified: a domain-only account, a group-managed service account,
-  profile loading (the child gets the job directory as profile, as on Linux
-  without a home).
+By decision (1 January 2027) `run_as` is not supported on Windows, and neither a
+stored-password mode nor a LocalSystem logon mode will be built. A job that sets
+`run_as` fails with `user_switch_failed` and nothing runs, whatever the name.
+The code is as it was before this stream. An earlier version of this stream
+built a password-less S4U logon; it was removed.
 
 ## goss
 

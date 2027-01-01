@@ -63,10 +63,9 @@ Different:
   out.
 - Before its first sync the agent reports `state` `applied` with `hash` `""`.
   A backend must compare `hash`, not only `state`.
-- `run_as` works on Linux and on Windows. On Windows the agent must run as
-  LocalSystem: it logs the named account on without a password (S4U) and the
-  job's process gets that token. Otherwise the job fails with
-  `user_switch_failed`, and nothing runs. See `docs/contract-W.md`.
+- `run_as` works on Linux only. On Windows it is not supported, by decision
+  (1 January 2027): a job that sets it fails with `user_switch_failed` and
+  nothing runs. There is no stored-password or LocalSystem mode.
 - A child's environment is fixed and minimal (`docs/A.md`). On Windows it
   keeps PowerShell's module analysis cache (`PSModuleAnalysisCachePath`),
   which `BUILD.md` does not mention; without it each PowerShell job stalled
