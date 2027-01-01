@@ -64,19 +64,30 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $svc = Get-Service MySQL* | Select-Object -First 1
-          if (-not $svc) { throw "no MySQL service on this runner" }
+          $svc = Get-Service MySQL* -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $svc) {
+            # The image has none: install the community server for this job.
+            choco install mysql -y --no-progress
+            if ($LASTEXITCODE -notin 0, 3010) { throw "choco install mysql failed: $LASTEXITCODE" }
+            $svc = Get-Service MySQL* | Select-Object -First 1
+            if (-not $svc) { throw "MySQL installed no service" }
+          }
           $svc | Set-Service -StartupType Manual -PassThru | Start-Service
-          $mysql = (Get-ChildItem 'C:\Program Files\MySQL\*\bin\mysql.exe' | Select-Object -First 1).FullName
-          foreach ($pw in 'root', '') {
-            $a = @('-uroot', '-h127.0.0.1', '-e', 'CREATE DATABASE IF NOT EXISTS imas')
-            if ($pw) { $a = @("-p$pw") + $a }
-            & $mysql @a
-            if ($LASTEXITCODE -eq 0) {
-              "IMAS_TEST_MYSQL_DSN=root:$pw@tcp(127.0.0.1:3306)/imas" >> $env:GITHUB_ENV
-              "IMAS_REQUIRE_SQL=mysql" >> $env:GITHUB_ENV
-              exit 0
+          $mysql = (Get-ChildItem 'C:\ProgramData\chocolatey\lib\mysql\tools\*\bin\mysql.exe', 'C:\Program Files\MySQL\*\bin\mysql.exe' -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
+          if (-not $mysql) { throw "no mysql.exe" }
+          $deadline = (Get-Date).AddSeconds(90)
+          while ((Get-Date) -lt $deadline) {
+            foreach ($pw in '', 'root') {
+              $a = @('-uroot', '-h127.0.0.1', '-e', 'CREATE DATABASE IF NOT EXISTS imas')
+              if ($pw) { $a = @("-p$pw") + $a }
+              & $mysql @a
+              if ($LASTEXITCODE -eq 0) {
+                "IMAS_TEST_MYSQL_DSN=root:$pw@tcp(127.0.0.1:3306)/imas" >> $env:GITHUB_ENV
+                "IMAS_REQUIRE_SQL=mysql" >> $env:GITHUB_ENV
+                exit 0
+              }
             }
+            Start-Sleep 3
           }
           throw "cannot log in to MySQL as root"
       # SQL Server for Linux, a throwaway container (its licence is the vendor's
@@ -255,7 +266,9 @@ jobs:
           # never given to the agent: the logon does not use one.
           $user = 'imasrunas'
           $pw = -join ((48..57) + (65..90) + (97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ }) + 'aA1!'
-          net user $user $pw /add | Out-Null
+          net user $user $pw /add
+          if ($LASTEXITCODE) { throw "cannot make the account" }
+          net user $user | Select-String 'Account active|User name'
           $script = "$w\run.cmd"
           @"
           @echo off

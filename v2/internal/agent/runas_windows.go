@@ -57,8 +57,11 @@ func resolveUser(name string) (*userSwitch, error) {
 		return nil, userErr(ReasonInvalidUser, "run_as: no such user")
 	}
 	sid, _, accType, err := windows.LookupSID("", name)
-	if err != nil || accType != windows.SidTypeUser {
-		return nil, userErr(ReasonInvalidUser, "run_as: no such user")
+	if err != nil {
+		return nil, userErr(ReasonInvalidUser, "run_as: no such user (%v)", err)
+	}
+	if accType != windows.SidTypeUser {
+		return nil, userErr(ReasonInvalidUser, "run_as: no such user (not a user account)")
 	}
 	own, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {

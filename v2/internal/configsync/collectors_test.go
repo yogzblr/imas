@@ -71,6 +71,7 @@ func (r *restarter) run() {
 	defer log.Close() // the child has its own handle
 	cmd := exec.Command(r.bin, r.args...)
 	cmd.Env = os.Environ()
+	cmd.SysProcAttr = childAttr()
 	cmd.Stdout, cmd.Stderr = log, log
 	if err := cmd.Start(); err != nil {
 		r.t.Error(err)
