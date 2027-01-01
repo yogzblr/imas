@@ -8,5 +8,8 @@ import "syscall"
 // a console control event, which Fluent Bit raises when it stops, from reaching
 // the test binary.
 func childAttr() *syscall.SysProcAttr {
-	return &syscall.SysProcAttr{CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP}
+	// A console of its own (no window), so that an event sent to "every process
+	// on the console" does not include the test.
+	const createNoWindow = 0x08000000
+	return &syscall.SysProcAttr{CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP | createNoWindow}
 }

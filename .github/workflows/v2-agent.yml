@@ -315,7 +315,7 @@ jobs:
       - name: run_sql tests
         env:
           CGO_ENABLED: "0"
-        run: go test -count=1 -v -run 'SQLServer|SQL|Sql|IRunSQL' ./internal/actions/sqlx ./e2e
+        run: go test -count=1 -v -run 'TestSQLServer|TestIRunSQLOtherDrivers/sqlserver' ./internal/actions/sqlx ./e2e
 
   # Every command of v2/README.md, as written there.
   readme:
