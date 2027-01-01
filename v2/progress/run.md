@@ -8,8 +8,8 @@ Integration branch: v2-agent2 (from origin/main ceb73bea). Plan: v2/BUILD-2.md.
 ## Waves
 | Wave | Streams | Status |
 |---|---|---|
-| 1 | H, W | both merged (W #362 adf2f6d5, H #364 58de4923); waiting for CI on v2-agent2 to be green |
-| 2 | C | waiting |
+| 1 | H, W | merged; CI on v2-agent2 green at 2f63f0d3 |
+| 2 | C | running (subagent started); stops for contract approval before merge |
 | 3 | E, J, U, F | waiting (needs contract approval) |
 | 4 | D | waiting |
 | 5 | I2 | waiting |
