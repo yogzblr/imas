@@ -57,9 +57,6 @@ func TestRestrictDir(t *testing.T) {
 		t.Fatalf("no list: %v", err)
 	}
 	system, _ := windows.CreateWellKnownSid(windows.WinLocalSystemSid)
-	if acl.AceCount != 2 {
-		t.Fatalf("%d entries, want 2", acl.AceCount)
-	}
 	var sawGuest, sawSystem bool
 	for i := uint16(0); i < acl.AceCount; i++ {
 		var ace *windows.ACCESS_ALLOWED_ACE
@@ -69,6 +66,14 @@ func TestRestrictDir(t *testing.T) {
 		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
 		sawGuest = sawGuest || sid.Equals(guest)
 		sawSystem = sawSystem || sid.Equals(system)
+		// Windows may write an entry once for the directory and once for what
+		// it contains; every one must still be one of the two.
+		if !sid.Equals(guest) && !sid.Equals(system) {
+			t.Errorf("entry %d is for %s", i, sid)
+		}
+		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
+			t.Errorf("entry %d is not an allow", i)
+		}
 	}
 	if !sawGuest || !sawSystem {
 		t.Errorf("guest %v system %v", sawGuest, sawSystem)

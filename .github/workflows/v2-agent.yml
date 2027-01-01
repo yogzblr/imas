@@ -266,8 +266,7 @@ jobs:
           # never given to the agent: the logon does not use one.
           $user = 'imasrunas'
           $pw = -join ((48..57) + (65..90) + (97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ }) + 'aA1!'
-          net user $user $pw /add
-          if ($LASTEXITCODE) { throw "cannot make the account" }
+          New-LocalUser -Name $user -Password (ConvertTo-SecureString $pw -AsPlainText -Force) -AccountNeverExpires -PasswordNeverExpires | Out-Null
           net user $user | Select-String 'Account active|User name'
           $script = "$w\run.cmd"
           @"
