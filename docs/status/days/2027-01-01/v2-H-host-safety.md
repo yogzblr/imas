@@ -1,0 +1,1 @@
+change: v2 agent stream H (draft): proxy setting, sync loop supervision, resource limits (systemd, cgroup, Job Object), soft watchdog, full agent_stats and job-file hardening (v2/docs/contract-H.md); cgroup v1 kernels and Windows enforcement are untested.

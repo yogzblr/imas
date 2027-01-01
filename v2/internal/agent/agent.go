@@ -17,6 +17,8 @@ import (
 	"github.com/yogzblr/imas/v2/internal/envelope"
 	"github.com/yogzblr/imas/v2/internal/lock"
 	"github.com/yogzblr/imas/v2/internal/payload"
+	"github.com/yogzblr/imas/v2/internal/proxy"
+	"github.com/yogzblr/imas/v2/internal/secret"
 	"github.com/yogzblr/imas/v2/schemas"
 )
 
@@ -291,9 +293,30 @@ func (r *Runner) execute(ctx context.Context, j envelope.Job, plain []byte, res 
 	}
 
 	req.Job = actions.Job{ID: j.JobID, Attempt: j.Attempt, Allowed: c.AllowedActions, Dir: dir}
-	tctx, cancel := context.WithTimeout(withUser(jobCtx, sw), time.Duration(j.Limits.TimeoutSeconds)*time.Second)
+	// The proxy, if one is set, is the only proxy the child sees.
+	px, err := proxy.Load(c.Proxy)
+	if err != nil {
+		return fail("proxy: " + err.Error())
+	}
+	var mask secret.Masker
+	mask.Add(px.Secrets()...)
+	tctx, cancel := context.WithTimeout(withMask(withLimits(withEnv(withUser(jobCtx, sw), px.Env()), c.limits()), &mask), time.Duration(j.Limits.TimeoutSeconds)*time.Second)
 	defer cancel()
 	resp, err := r.Exec(tctx, req)
+	resp.Stdout, resp.Stderr, resp.Error = mask.String(resp.Stdout), mask.String(resp.Stderr), mask.String(resp.Error)
+	if len(resp.Output) > 0 {
+		// The masker knows the JSON-escaped forms too. If masking ever left
+		// the output invalid it is dropped rather than sent with a secret.
+		masked := json.RawMessage(mask.String(string(resp.Output)))
+		if json.Valid(masked) {
+			resp.Output = masked
+		} else {
+			resp.Output, resp.Truncated = nil, true
+			if resp.Error == "" {
+				resp.Error = "the structured output held a secret and was dropped"
+			}
+		}
+	}
 	switch {
 	case context.Cause(jobCtx) == errCancelled:
 		res.Status, resp.ExitCode, resp.Error = "cancelled", -1, "job cancelled"

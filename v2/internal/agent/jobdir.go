@@ -51,9 +51,17 @@ func (d *dirs) create(jobID string, attempt int) (string, func(), error) {
 		release()
 		return "", nil, err
 	}
+	if err := checkRoot(d.root); err != nil {
+		release()
+		return "", nil, err
+	}
 	if err := os.Chmod(d.root, 0o711); err != nil {
 		release()
 		return "", nil, err
+	}
+	if err := restrictRoot(d.root); err != nil {
+		release()
+		return "", nil, fmt.Errorf("jobs root: %w", err)
 	}
 	var err error
 	if held, err = d.lock(context.Background(), name); err != nil {
@@ -71,6 +79,9 @@ func (d *dirs) create(jobID string, attempt int) (string, func(), error) {
 // sweep removes everything in the root that no running job owns. Links are
 // removed, never followed.
 func (d *dirs) sweep() error {
+	if err := checkRoot(d.root); err != nil {
+		return err
+	}
 	entries, err := os.ReadDir(d.root)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -101,6 +112,22 @@ func (d *dirs) sweep() error {
 		d.unlock(e.Name(), held)
 	}
 	return errors.Join(errs...)
+}
+
+// checkRoot refuses a jobs root that is a link: the sweep and the job
+// directories must stay inside a directory that is ours.
+func checkRoot(root string) error {
+	fi, err := os.Lstat(root)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
+		return fmt.Errorf("the jobs root %s is not a plain directory", root)
+	}
+	return nil
 }
 
 // removeAll removes a tree without following links. A job may have made

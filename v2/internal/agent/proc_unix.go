@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/yogzblr/imas/v2/internal/proctree"
+	"github.com/yogzblr/imas/v2/internal/settings"
 )
 
 // procGroup is what holds the child's processes: its process group and, where
@@ -19,17 +20,18 @@ import (
 type procGroup struct {
 	pid    int
 	cgroup *proctree.Group
+	limits proctree.Limits
 }
 
 var noCgroup sync.Once
 
-func prepare(cmd *exec.Cmd, sw *userSwitch) *procGroup {
+func prepare(cmd *exec.Cmd, sw *userSwitch, l settings.Limits) *procGroup {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if sw != nil {
 		// The child alone changes user, group and supplementary groups.
 		cmd.SysProcAttr.Credential = &syscall.Credential{Uid: sw.uid, Gid: sw.gid, Groups: sw.groups}
 	}
-	return &procGroup{}
+	return &procGroup{limits: proctree.Limits{MemoryBytes: l.JobMemoryBytes, Tasks: l.JobTasks, CPUPercent: l.JobCPUPercent}}
 }
 
 func (g *procGroup) attach(cmd *exec.Cmd) error {
@@ -37,11 +39,16 @@ func (g *procGroup) attach(cmd *exec.Cmd) error {
 	if !useCgroups {
 		return nil
 	}
-	var err error
-	if g.cgroup, err = proctree.NewGroup(g.pid); err != nil {
+	cg, applied, err := proctree.NewGroupLimited(g.pid, g.limits)
+	if err != nil {
 		noCgroup.Do(func() {
 			fmt.Fprintln(os.Stderr, "agent: no cgroup for jobs, processes are followed through /proc instead:", err)
 		})
+		applied = proctree.Applied{}
+	}
+	g.cgroup = cg
+	if missing := applied.Missing(g.limits); len(missing) > 0 {
+		unapplied(missing...)
 	}
 	return nil
 }

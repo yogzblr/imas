@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yogzblr/imas/v2/internal/jobcrypt"
 	repo "helm.sh/helm/v4/pkg/repo/v1"
 )
 
@@ -31,7 +32,10 @@ func fetchRepoChart(ctx context.Context, ref chartRef, dir string) (string, erro
 		return "", errors.New("repo_url is not a URL")
 	}
 	indexFile := filepath.Join(dir, "index.yaml")
-	if _, err := fetchHTTPS(ctx, indexURL, indexFile, maxIndex); err != nil {
+	// helm reads the index by path, so it is in clear; it is gone as soon as
+	// it has been read.
+	defer os.Remove(indexFile)
+	if _, err := fetchHTTPS(ctx, indexURL, indexFile, maxIndex, false); err != nil {
 		return "", fmt.Errorf("repository index: %w", err)
 	}
 	index, err := repo.LoadIndexFile(indexFile)
@@ -50,7 +54,7 @@ func fetchRepoChart(ctx context.Context, ref chartRef, dir string) (string, erro
 		return "", errors.New("the repository index gives a bad chart URL")
 	}
 	path := filepath.Join(dir, "chart.tgz")
-	sum, err := fetchHTTPS(ctx, chartURL, path, maxChart)
+	sum, err := fetchHTTPS(ctx, chartURL, path, maxChart, true)
 	if err != nil {
 		return "", err
 	}
@@ -60,9 +64,11 @@ func fetchRepoChart(ctx context.Context, ref chartRef, dir string) (string, erro
 	return path, nil
 }
 
-// fetchHTTPS writes what src holds to path and returns its sha256. Errors do
-// not quote the URL, which may hold credentials.
-func fetchHTTPS(ctx context.Context, src, path string, limit int64) (string, error) {
+// fetchHTTPS writes what src holds to path and returns its sha256. With seal
+// the file is encrypted under the job's key (internal/jobcrypt) and only this
+// process can read it back; without, it is a file that helm reads by path.
+// Errors do not quote the URL, which may hold credentials.
+func fetchHTTPS(ctx context.Context, src, path string, limit int64, seal bool) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, src, nil)
 	if err != nil {
 		return "", errors.New("bad URL")
@@ -77,6 +83,18 @@ func fetchHTTPS(ctx context.Context, src, path string, limit int64) (string, err
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("download returned status %d", resp.StatusCode)
+	}
+	if seal {
+		_ = os.Remove(path)
+		sum, n, err := jobcrypt.WriteFile(path, io.LimitReader(resp.Body, limit+1), limit+1)
+		switch {
+		case err != nil:
+			return "", errors.New("download failed")
+		case n > limit:
+			_ = os.Remove(path)
+			return "", errors.New("download is too large")
+		}
+		return sum, nil
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
