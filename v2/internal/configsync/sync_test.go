@@ -51,7 +51,7 @@ func newPKI(t *testing.T) pki {
 	spiffe, _ := url.Parse("spiffe://imas.test/t/acme/g/web/e/a-1")
 	cKey, cDER := issue(&x509.Certificate{Subject: pkix.Name{CommonName: "agent"}, URIs: []*url.URL{spiffe},
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}, caCert, caKey)
-	sKey, sDER := issue(&x509.Certificate{Subject: pkix.Name{CommonName: "localhost"}, DNSNames: []string{"localhost"},
+	sKey, sDER := issue(&x509.Certificate{Subject: pkix.Name{CommonName: "localhost"}, DNSNames: []string{"localhost", "sync.test"},
 		IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)}, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}, caCert, caKey)
 	ckDER, _ := x509.MarshalPKCS8PrivateKey(cKey)
 	p := pki{

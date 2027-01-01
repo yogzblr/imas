@@ -42,11 +42,15 @@ func (winCtl) Install(_ context.Context, spec Spec) error {
 		return err
 	}
 	defer s.Close()
-	// Restart after a failure.
-	return s.SetRecoveryActions([]mgr.RecoveryAction{
+	// Restart after a failure, and also when the agent ends itself with an
+	// error code, as the soft watchdog does.
+	if err := s.SetRecoveryActions([]mgr.RecoveryAction{
 		{Type: mgr.ServiceRestart, Delay: 5 * time.Second},
 		{Type: mgr.ServiceRestart, Delay: 30 * time.Second},
-	}, 3600)
+	}, 3600); err != nil {
+		return err
+	}
+	return s.SetRecoveryActionsOnNonCrashFailures(true)
 }
 
 func (w winCtl) Uninstall(ctx context.Context, name string) error {

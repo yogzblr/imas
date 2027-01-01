@@ -5,6 +5,64 @@ package settings
 // DefaultServiceName is the name the agent is installed under.
 const DefaultServiceName = "imas-agent"
 
+// Proxy is the outgoing HTTP proxy, "proxy" in agent.json and updater.json.
+// Without it no proxy is used: the environment is not consulted.
+type Proxy struct {
+	// URL is http:// or https://, without credentials.
+	URL string `json:"url"`
+	// NoProxy is a comma-separated list of hosts, domains and CIDR blocks that
+	// are reached directly.
+	NoProxy string `json:"no_proxy,omitempty"`
+	// CredentialsFile holds "user:password" on one line, for basic
+	// authentication. Only the owner may read it.
+	CredentialsFile string `json:"credentials_file,omitempty"`
+	// CAFile is a PEM bundle added to the roots that an https proxy is
+	// checked against.
+	CAFile string `json:"ca_file,omitempty"`
+}
+
+// Limits are the resource limits, "limits" in agent.json. Zero means not set.
+// The service values bound the whole service, jobs included; the job values
+// bound each executor on its own and must stay below the service values, so
+// that a job is stopped by its own limit and not by the core's.
+type Limits struct {
+	ServiceMemoryBytes  int64 `json:"service_memory_bytes,omitempty"`
+	ServiceTasks        int   `json:"service_tasks,omitempty"`
+	ServiceCPUPercent   int   `json:"service_cpu_percent,omitempty"`
+	JobMemoryBytes      int64 `json:"job_memory_bytes,omitempty"`
+	JobTasks            int   `json:"job_tasks,omitempty"`
+	JobCPUPercent       int   `json:"job_cpu_percent,omitempty"`
+	JobsTmpfsBytes      int64 `json:"jobs_tmpfs_bytes,omitempty"`
+	WatchdogRSSBytes    int64 `json:"watchdog_rss_bytes,omitempty"`
+	WatchdogHandles     int   `json:"watchdog_handles,omitempty"`
+	WatchdogSustainSecs int   `json:"watchdog_sustain_seconds,omitempty"`
+}
+
+// AgentStats is the agent's self-report in the sync request ("agent_stats").
+// Every field is always sent; last_exit is null until the agent has been
+// restarted.
+type AgentStats struct {
+	UptimeS  int64   `json:"uptime_s"`
+	Restarts int     `json:"restarts"`
+	LastExit *string `json:"last_exit"`
+	RSSBytes int64   `json:"rss_bytes"`
+	Handles  int     `json:"handles"`
+	// LimitsNotApplied names each limit that was asked for and could not be
+	// set on this host; the agent does not claim it.
+	LimitsNotApplied []string `json:"limits_not_applied,omitempty"`
+}
+
+// DefaultLimits are the first values (v2/docs/contract-H.md). They are
+// settings, not constants of the agent.
+func DefaultLimits() Limits {
+	return Limits{
+		ServiceMemoryBytes: 1 << 30, ServiceTasks: 1024, ServiceCPUPercent: 200,
+		JobMemoryBytes: 768 << 20, JobTasks: 512, JobCPUPercent: 100,
+		JobsTmpfsBytes:   256 << 20,
+		WatchdogRSSBytes: 256 << 20, WatchdogHandles: 4096, WatchdogSustainSecs: 300,
+	}
+}
+
 // Sync configures the agent sync API (collector configuration).
 type Sync struct {
 	// URL is the https base URL; the client posts to <url>/v1/agent/sync.
@@ -53,7 +111,10 @@ type ConfigSync struct {
 	AgentVersion string
 	StateDir     string
 	LockFile     string
-	Sync         Sync
+	Proxy        *Proxy
+	// Stats, if set, returns the agent's self-report for each request.
+	Stats func() AgentStats
+	Sync  Sync
 	// Collectors is keyed by "fluent-bit", "otel-collector" or "alloy".
 	Collectors map[string]Collector
 }
@@ -83,4 +144,6 @@ type Updater struct {
 	// StablePeriodSeconds is how long a new agent must stay healthy before an
 	// update is committed; default 300.
 	StablePeriodSeconds int `json:"stable_period_seconds,omitempty"`
+	// Proxy is used to fetch the desired version and the binaries.
+	Proxy *Proxy `json:"proxy,omitempty"`
 }

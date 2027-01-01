@@ -106,7 +106,12 @@ func KillOrphans() {
 }
 
 // Group is a cgroup holding one job's processes.
-type Group struct{ dir string }
+type Group struct {
+	dir string
+	// extra are the same group in the other controller hierarchies of cgroup
+	// v1, which has one tree per controller.
+	extra []string
+}
 
 // cgroupDir is the cgroup v2 directory this process is in.
 func cgroupDir() (string, error) {
@@ -136,24 +141,6 @@ func cgroupDir() (string, error) {
 		}
 	}
 	return "", errors.New("this process is in no cgroup v2")
-}
-
-// NewGroup makes a cgroup below this process's own and moves pid into it. pid
-// must not have started anything yet.
-func NewGroup(pid int) (*Group, error) {
-	parent, err := cgroupDir()
-	if err != nil {
-		return nil, err
-	}
-	dir, err := os.MkdirTemp(parent, "imas-job-")
-	if err != nil {
-		return nil, err
-	}
-	if err := os.WriteFile(filepath.Join(dir, "cgroup.procs"), []byte(strconv.Itoa(pid)), 0); err != nil {
-		_ = os.Remove(dir)
-		return nil, err
-	}
-	return &Group{dir: dir}, nil
 }
 
 // subdirs lists the group's directory and those below it, deepest first.
@@ -214,8 +201,11 @@ func (g *Group) Close() {
 			}
 		}
 		if err == nil {
-			return
+			break
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+	for _, d := range g.extra {
+		_ = os.Remove(d)
 	}
 }

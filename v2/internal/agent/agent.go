@@ -17,6 +17,8 @@ import (
 	"github.com/yogzblr/imas/v2/internal/envelope"
 	"github.com/yogzblr/imas/v2/internal/lock"
 	"github.com/yogzblr/imas/v2/internal/payload"
+	"github.com/yogzblr/imas/v2/internal/proxy"
+	"github.com/yogzblr/imas/v2/internal/secret"
 	"github.com/yogzblr/imas/v2/schemas"
 )
 
@@ -291,9 +293,17 @@ func (r *Runner) execute(ctx context.Context, j envelope.Job, plain []byte, res 
 	}
 
 	req.Job = actions.Job{ID: j.JobID, Attempt: j.Attempt, Allowed: c.AllowedActions, Dir: dir}
-	tctx, cancel := context.WithTimeout(withUser(jobCtx, sw), time.Duration(j.Limits.TimeoutSeconds)*time.Second)
+	// The proxy, if one is set, is the only proxy the child sees.
+	px, err := proxy.Load(c.Proxy)
+	if err != nil {
+		return fail("proxy: " + err.Error())
+	}
+	var mask secret.Masker
+	mask.Add(px.Secrets()...)
+	tctx, cancel := context.WithTimeout(withLimits(withEnv(withUser(jobCtx, sw), px.Env()), c.limits()), time.Duration(j.Limits.TimeoutSeconds)*time.Second)
 	defer cancel()
 	resp, err := r.Exec(tctx, req)
+	resp.Stdout, resp.Stderr, resp.Error = mask.String(resp.Stdout), mask.String(resp.Stderr), mask.String(resp.Error)
 	switch {
 	case context.Cause(jobCtx) == errCancelled:
 		res.Status, resp.ExitCode, resp.Error = "cancelled", -1, "job cancelled"

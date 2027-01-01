@@ -20,7 +20,9 @@ func KillOrphans() {}
 type Group struct{}
 
 // NewGroup always fails here.
-func NewGroup(int) (*Group, error) { return nil, errors.New("no cgroups here") }
+var errNoCgroups = errors.New("no cgroups here")
+
+func NewGroup(int) (*Group, error) { return nil, errNoCgroups }
 
 // Kill does nothing.
 func (*Group) Kill() {}
