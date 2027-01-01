@@ -23,7 +23,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        # ubuntu-24.04-arm runs the whole suite on linux/arm64 (public repository).
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest]
     env:
       # Set as repository secrets to test run_sql against these as well.
       IMAS_TEST_MSSQL_DSN: ${{ secrets.IMAS_TEST_MSSQL_DSN }}
@@ -50,12 +51,62 @@ jobs:
           sudo systemctl start mysql
           mysql -uroot -proot -e 'CREATE DATABASE imas'
           echo "IMAS_TEST_MYSQL_DSN=${IMAS_TEST_MYSQL_DSN:-root:root@tcp(127.0.0.1:3306)/imas}" >>"$GITHUB_ENV"
+          echo "IMAS_REQUIRE_SQL=mysql" >>"$GITHUB_ENV"
       - name: Start PostgreSQL (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           Get-Service postgresql* | Set-Service -StartupType Manual -PassThru | Start-Service
           "IMAS_TEST_POSTGRES_DSN=postgres://postgres:root@127.0.0.1:5432/postgres?sslmode=disable" >> $env:GITHUB_ENV
+      # The runner ships MySQL on Windows too. Which password it has is not
+      # assumed: try the two it has had, and fail the job if neither works.
+      - name: Start MySQL (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $svc = Get-Service MySQL* -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $svc) {
+            # The image has none: install the community server for this job.
+            choco install mysql -y --no-progress
+            if ($LASTEXITCODE -notin 0, 3010) { throw "choco install mysql failed: $LASTEXITCODE" }
+            $svc = Get-Service MySQL* | Select-Object -First 1
+            if (-not $svc) { throw "MySQL installed no service" }
+          }
+          $svc | Set-Service -StartupType Manual -PassThru | Start-Service
+          $mysql = (Get-ChildItem 'C:\ProgramData\chocolatey\lib\mysql\tools\*\bin\mysql.exe', 'C:\Program Files\MySQL\*\bin\mysql.exe' -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
+          if (-not $mysql) { throw "no mysql.exe" }
+          $deadline = (Get-Date).AddSeconds(90)
+          while ((Get-Date) -lt $deadline) {
+            foreach ($pw in '', 'root') {
+              $a = @('-uroot', '-h127.0.0.1', '-e', 'CREATE DATABASE IF NOT EXISTS imas')
+              if ($pw) { $a = @("-p$pw") + $a }
+              & $mysql @a
+              if ($LASTEXITCODE -eq 0) {
+                "IMAS_TEST_MYSQL_DSN=root:$pw@tcp(127.0.0.1:3306)/imas" >> $env:GITHUB_ENV
+                "IMAS_REQUIRE_SQL=mysql" >> $env:GITHUB_ENV
+                exit 0
+              }
+            }
+            Start-Sleep 3
+          }
+          throw "cannot log in to MySQL as root"
+      # SQL Server for Linux, a throwaway container (its licence is the vendor's
+      # test and development terms; it is not a dependency of the product).
+      # Not on arm64: there is no image for it.
+      - name: Start SQL Server (Linux amd64)
+        if: runner.os == 'Linux' && runner.arch == 'X64'
+        run: |
+          docker run -d --name mssql -p 127.0.0.1:1433:1433 -e ACCEPT_EULA=Y -e 'MSSQL_SA_PASSWORD=Ci-throwaway-1' mcr.microsoft.com/mssql/server:2022-latest
+          for _ in $(seq 1 60); do
+            if docker exec mssql bash -c '/opt/mssql-tools*/bin/sqlcmd -C -S localhost -U sa -P "Ci-throwaway-1" -Q "select 1"' >/dev/null 2>&1; then ok=1; break; fi
+            sleep 2
+          done
+          [ -n "${ok:-}" ] || { docker logs mssql | tail -20; exit 1; }
+          echo "IMAS_TEST_MSSQL_DSN=sqlserver://sa:Ci-throwaway-1@127.0.0.1:1433?database=master&encrypt=disable" >>"$GITHUB_ENV"
+          echo "IMAS_REQUIRE_SQL=mysql,sqlserver" >>"$GITHUB_ENV"
+      - name: Require MySQL (Linux arm64)
+        if: runner.os == 'Linux' && runner.arch == 'ARM64'
+        run: echo "IMAS_REQUIRE_SQL=mysql" >>"$GITHUB_ENV"
 
       - name: gofmt
         run: |
@@ -74,6 +125,12 @@ jobs:
         run: |
           command -v strace || sudo apt-get install -y strace
           scripts/faults.sh
+      # The misspelt-unit test skips without systemd; the runner has it.
+      - name: goss service must exist (systemd)
+        if: runner.os == 'Linux'
+        run: |
+          go test -count=1 -v -run TestServiceMustExist ./internal/actions/gossx | tee "$RUNNER_TEMP/svc.log"
+          grep -q -- "--- PASS: TestServiceMustExist " "$RUNNER_TEMP/svc.log" || { echo "TestServiceMustExist did not run and pass"; exit 1; }
       - name: go test
         if: runner.os == 'Windows'
         run: CGO_ENABLED=0 go test -count=1 ./...
@@ -87,6 +144,129 @@ jobs:
           go test -count=1 -v
           -run 'TestSyncKeyFilesAreChecked|TestUpdaterConfigAccessIsChecked|TestAccessLists|TestAnotherOwnerIsRefused|TestElevatedInitLeavesNoUserAccess|TestInitInAFolderUsersCanRead|TestBadWindowsName|TestArchiveNamesOnThisSystem|TestQuoteFiltersForTheShell|TestPowerShellQuoting'
           ./internal/agent ./internal/updater ./internal/secfile ./internal/appdeploy/... ./cmd/jobctl
+
+  # The real collectors, on both systems: apply, a set that does not validate
+  # (Fluent Bit), a set that applies only partly (Alloy), a set the Collector
+  # refuses, and the rollback of each. Versions are pinned and checked by SHA-256.
+  collectors:
+    name: Real collectors (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    env:
+      FLUENTBIT_VERSION: v5.2.2
+      ALLOY_VERSION: v1.23.0
+      OTELCOL_VERSION: 0.167.0
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: v2/go.sum
+      - name: Fetch the collectors (Linux)
+        if: runner.os == 'Linux'
+        env:
+          ALLOY_SHA256: 4f29754be839b01d336fc5cc1432a78f8e8c1dc6b827cc92d9f5adfcea5a7863
+          OTELCOL_SHA256: e8a6ff7207221f7db70772c3eb9fdacee8d90153c8809fb34cfc2bf3037b02b2
+          # linux/amd64 manifest of fluent/fluent-bit v5.2.2; docker refuses an
+          # image that does not hash to a digest.
+          FLUENTBIT_DIGEST: sha256:a89aaa408d1b7927778787ab1f503bc6fc21be218baf15cbe37ea364eacd13bf
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/collectors"
+          mkdir -p "$tools/alloy" "$tools/otel" "$tools/fb"
+          cd "$tools"
+          curl -fsSL -o alloy.zip "https://github.com/grafana/alloy/releases/download/${ALLOY_VERSION}/alloy-linux-amd64.zip"
+          echo "$ALLOY_SHA256  alloy.zip" | sha256sum -c -
+          unzip -q alloy.zip -d alloy
+          chmod +x alloy/alloy-linux-amd64
+          curl -fsSL -o otel.tgz "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v${OTELCOL_VERSION}/otelcol_${OTELCOL_VERSION}_linux_amd64.tar.gz"
+          echo "$OTELCOL_SHA256  otel.tgz" | sha256sum -c -
+          tar -xzf otel.tgz -C otel otelcol
+          docker pull "fluent/fluent-bit@${FLUENTBIT_DIGEST}"
+          id=$(docker create "fluent/fluent-bit@${FLUENTBIT_DIGEST}")
+          docker export "$id" | tar -x -C fb --exclude='dev/*' 2>/dev/null || true
+          docker rm "$id"
+          cat >fluent-bit.sh <<SH
+          #!/bin/sh
+          exec $tools/fb/lib64/ld-linux-x86-64.so.2 --library-path $tools/fb/usr/lib/x86_64-linux-gnu:$tools/fb/lib/x86_64-linux-gnu $tools/fb/fluent-bit/bin/fluent-bit "\$@"
+          SH
+          chmod +x fluent-bit.sh
+          ./fluent-bit.sh --version | head -1 | grep -q "Fluent Bit ${FLUENTBIT_VERSION}"
+          {
+            echo "IMAS_TEST_FLUENTBIT=$tools/fluent-bit.sh"
+            echo "IMAS_TEST_ALLOY=$tools/alloy/alloy-linux-amd64"
+            echo "IMAS_TEST_OTELCOL=$tools/otel/otelcol"
+            echo "IMAS_REQUIRE_COLLECTORS=1"
+          } >>"$GITHUB_ENV"
+      - name: Fetch the collectors (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          # Fluent Bit's own .sha256 next to the zip; Alloy's SHA256SUMS and the
+          # Collector's release digest, each checked against the download here.
+          FLUENTBIT_SHA256: a6d778eb26205f03df2056101883df6d899859d268a67ce2eb696084d0e95f3a
+          ALLOY_SHA256: 2d0b751b2dfbab8ad69559490865bdebb80ab87b93a3a4a4ed48ff51b6b072d3
+          OTELCOL_SHA256: c6fc1269c202c9a9135912fba44e97433adc634a627eeeb9717e4b6043588b40
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $t = Join-Path $env:RUNNER_TEMP 'collectors'
+          New-Item -ItemType Directory $t | Out-Null
+          function Get-Pinned($url, $sha, $out) {
+            Invoke-WebRequest -Uri $url -OutFile $out
+            $got = (Get-FileHash $out -Algorithm SHA256).Hash.ToLower()
+            if ($got -ne $sha) { throw "$url has SHA-256 $got, want $sha" }
+          }
+          Get-Pinned "https://packages.fluentbit.io/windows/fluent-bit-5.2.2-win64.zip" $env:FLUENTBIT_SHA256 "$t\fb.zip"
+          Get-Pinned "https://github.com/grafana/alloy/releases/download/$env:ALLOY_VERSION/alloy-windows-amd64.exe.zip" $env:ALLOY_SHA256 "$t\alloy.zip"
+          Get-Pinned "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v$env:OTELCOL_VERSION/otelcol_$($env:OTELCOL_VERSION)_windows_amd64.tar.gz" $env:OTELCOL_SHA256 "$t\otel.tgz"
+          Expand-Archive "$t\fb.zip" "$t\fb"
+          Expand-Archive "$t\alloy.zip" "$t\alloy"
+          New-Item -ItemType Directory "$t\otel" | Out-Null
+          tar -xzf "$t\otel.tgz" -C "$t\otel" otelcol.exe
+          $fb = "$t\fb\fluent-bit-5.2.2-win64\bin\fluent-bit.exe"
+          & $fb --version | Select-Object -First 1
+          & "$t\alloy\alloy-windows-amd64.exe" --version | Select-Object -First 1
+          & "$t\otel\otelcol.exe" --version
+          "IMAS_TEST_FLUENTBIT=$fb" >> $env:GITHUB_ENV
+          "IMAS_TEST_ALLOY=$t\alloy\alloy-windows-amd64.exe" >> $env:GITHUB_ENV
+          "IMAS_TEST_OTELCOL=$t\otel\otelcol.exe" >> $env:GITHUB_ENV
+          "IMAS_REQUIRE_COLLECTORS=1" >> $env:GITHUB_ENV
+      - name: Check 7 against the real collectors
+        run: |
+          CGO_ENABLED=0 go test -count=1 -v -run TestRealCollectors ./internal/configsync/ | tee "$RUNNER_TEMP/collectors.log"
+          grep -q -- "--- PASS: TestRealCollectors " "$RUNNER_TEMP/collectors.log" || { echo "TestRealCollectors did not run and pass"; exit 1; }
+
+  # run_sql against SQL Server on Windows: Express, installed for this job.
+  mssql-windows:
+    name: run_sql, SQL Server (windows-latest)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: v2/go.sum
+      - name: Install SQL Server Express
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          choco install sql-server-express -y --no-progress --install-arguments="'/SECURITYMODE=SQL /SAPWD=Ci-throwaway-1 /TCPENABLED=1'"
+          if ($LASTEXITCODE -notin 0, 3010) { throw "choco install failed: $LASTEXITCODE" }
+          Get-Service 'MSSQL$SQLEXPRESS', SQLBrowser | Set-Service -StartupType Manual -PassThru | Start-Service
+          "IMAS_TEST_MSSQL_DSN=sqlserver://sa:Ci-throwaway-1@127.0.0.1/SQLEXPRESS?database=master&encrypt=disable" >> $env:GITHUB_ENV
+          "IMAS_REQUIRE_SQL=sqlserver" >> $env:GITHUB_ENV
+      - name: run_sql tests
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go test -count=1 -v -run 'TestSQLServer|TestIRunSQLOtherDrivers/sqlserver' ./internal/actions/sqlx ./e2e | tee "$RUNNER_TEMP/sql.log"
+          # A filter that matches nothing, or a skip, must not pass.
+          for t in TestSQLServer TestSQLServerErrorsDoNotEchoSecrets TestIRunSQLOtherDrivers/sqlserver; do
+            grep -q -- "--- PASS: $t " "$RUNNER_TEMP/sql.log" || { echo "$t did not run and pass"; exit 1; }
+          done
 
   # Every command of v2/README.md, as written there.
   readme:

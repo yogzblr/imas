@@ -115,7 +115,8 @@ deadline) fails with the reason, whatever it asserts.
 **service** (Service Control Manager, by service name, not display name):
 `running`; `enabled`, which is a start type of automatic (delayed or not), or
 boot or system for a driver. A service that does not exist is not running and
-not enabled, so **a misspelt name passes `running: false`**. A trigger-start
+not enabled, but the check **fails** ("no such service"), whatever it asserts,
+so a misspelt name cannot pass `running: false`. A trigger-start
 service is not enabled. `runlevels` is refused.
 
 **package** (`Uninstall` keys under HKLM, 64-bit and 32-bit views):

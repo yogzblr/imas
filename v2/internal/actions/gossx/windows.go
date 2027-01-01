@@ -24,7 +24,8 @@ import (
 // host reads the machine. Every method only reads, and returns an error when it
 // cannot give a definite answer.
 type host interface {
-	// A service that does not exist is not running and not enabled.
+	// A service that does not exist is errNoService: the check fails, whatever
+	// it asserts, so a misspelt name cannot pass `running: false`.
 	serviceRunning(name string) (bool, error)
 	serviceEnabled(name string) (bool, error)
 	// packages returns what could be listed, and an error if that is not
@@ -38,6 +39,9 @@ type host interface {
 	// registryKey returns a nil key and no error if there is no such key.
 	registryKey(hive, path string, view int) (registryKey, error)
 }
+
+// errNoService is what the host returns for a service that does not exist.
+var errNoService = errors.New("no such service")
 
 type installedPackage struct{ name, version string }
 
@@ -86,10 +90,21 @@ func validateWindows(ctx context.Context, cfg *util.Config, h host, m *secret.Ma
 		checks = append(checks, func() []resource.TestResult { return s.validate(q) })
 	}
 
+	results := runChecks(checks, cfg.MaxConcurrent)
+
+	res, err = report(results)
+	if err == nil && len(l.registry) > 0 {
+		res.Report, err = maskRegistry(res.Report, m)
+	}
+	return res, err
+}
+
+// runChecks runs the checks on a pool of workers and returns their results.
+func runChecks(checks []func() []resource.TestResult, maxConcurrent int) <-chan []resource.TestResult {
 	results := make(chan []resource.TestResult)
 	todo := make(chan func() []resource.TestResult)
 	var wg sync.WaitGroup
-	for range min(runtime.NumCPU()*5, cfg.MaxConcurrent) {
+	for range max(1, min(runtime.NumCPU()*5, maxConcurrent)) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -106,12 +121,7 @@ func validateWindows(ctx context.Context, cfg *util.Config, h host, m *secret.Ma
 		wg.Wait()
 		close(results)
 	}()
-
-	res, err = report(results)
-	if err == nil && len(l.registry) > 0 {
-		res.Report, err = maskRegistry(res.Report, m)
-	}
-	return res, err
+	return results
 }
 
 // queries asks the host once per run for what several resources share.

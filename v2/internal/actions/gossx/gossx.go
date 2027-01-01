@@ -29,6 +29,7 @@ import (
 	"github.com/goss-org/goss"
 	"github.com/goss-org/goss/outputs"
 	"github.com/goss-org/goss/resource"
+	"github.com/goss-org/goss/system"
 	"github.com/goss-org/goss/util"
 
 	"github.com/yogzblr/imas/v2/internal/actions"
@@ -178,13 +179,24 @@ func validate(cfg *util.Config) (Result, error) {
 	if _, err := load(runtime.GOOS, cfg.Spec, cfg.VarsInline); errors.As(err, &refused) {
 		return res, fmt.Errorf("goss: %w", err)
 	}
-	results, err := goss.ValidateResults(cfg)
+	// The gossfile is read as goss reads it and run on goss's own system, with
+	// one change: a service that does not exist fails (service.go).
+	l, err := load(runtime.GOOS, cfg.Spec, cfg.VarsInline)
 	if err != nil {
 		// Parse and template errors: they name the problem, and the masker in
 		// Run removes variable values.
 		return res, fmt.Errorf("goss: %w", err)
 	}
-	return report(results)
+	if l.tests() == 0 {
+		return res, fmt.Errorf("goss: found 0 tests, source: %v", cfg.Spec)
+	}
+	sys := system.New(cfg.PackageManager)
+	strictServices(sys)
+	var checks []func() []resource.TestResult
+	for _, r := range l.goss.Resources() {
+		checks = append(checks, func() []resource.TestResult { return r.Validate(sys) })
+	}
+	return report(runChecks(checks, cfg.MaxConcurrent))
 }
 
 // report writes goss's JSON report.

@@ -5,12 +5,14 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -23,17 +25,19 @@ import (
 // downloads pinned versions and checks their SHA-256 first. Without them the
 // test skips, unless IMAS_REQUIRE_COLLECTORS=1 (as in CI), when it fails.
 //
-// Linux only: Fluent Bit and the Collector are reloaded with SIGHUP. Real
-// collectors on Windows are stream I's end-to-end work.
+// On Linux Fluent Bit and the Collector are reloaded with SIGHUP. Windows has
+// no signal: Fluent Bit is reloaded with POST /api/v2/reload, and the Collector,
+// which has no reload at all there, is restarted by a small service wrapper the
+// test plays (restarter), which is what a Windows service wrapper does.
 
 func collectorBinaries(t *testing.T) (fb, alloy, otel string) {
 	t.Helper()
 	fb, alloy, otel = os.Getenv("IMAS_TEST_FLUENTBIT"), os.Getenv("IMAS_TEST_ALLOY"), os.Getenv("IMAS_TEST_OTELCOL")
-	if fb == "" || alloy == "" || otel == "" || runtime.GOOS == "windows" {
-		if os.Getenv("IMAS_REQUIRE_COLLECTORS") == "1" && runtime.GOOS != "windows" {
+	if fb == "" || alloy == "" || otel == "" {
+		if os.Getenv("IMAS_REQUIRE_COLLECTORS") == "1" {
 			t.Fatal("IMAS_TEST_FLUENTBIT, IMAS_TEST_ALLOY and IMAS_TEST_OTELCOL must be set")
 		}
-		t.Skip("set IMAS_TEST_FLUENTBIT, IMAS_TEST_ALLOY and IMAS_TEST_OTELCOL to run against real collectors (Linux)")
+		t.Skip("set IMAS_TEST_FLUENTBIT, IMAS_TEST_ALLOY and IMAS_TEST_OTELCOL to run against real collectors")
 	}
 	return
 }
@@ -48,28 +52,72 @@ func freePort(t *testing.T) int {
 	return l.Addr().(*net.TCPAddr).Port
 }
 
-// start runs a collector until the test ends.
-func start(t *testing.T, name string, env []string, bin string, args ...string) *exec.Cmd {
-	t.Helper()
-	log, err := os.Create(filepath.Join(t.TempDir(), name+".log"))
+// restarter runs a collector until the test ends, and can run it again.
+type restarter struct {
+	t    *testing.T
+	bin  string
+	args []string
+	log  string
+	mu   sync.Mutex
+	cmd  *exec.Cmd
+}
+
+func (r *restarter) run() {
+	log, err := os.OpenFile(r.log, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
-		t.Fatal(err)
+		r.t.Error(err)
+		return
 	}
-	cmd := exec.Command(bin, args...)
-	cmd.Env = append(os.Environ(), env...)
+	defer log.Close() // the child has its own handle
+	cmd := exec.Command(r.bin, r.args...)
+	cmd.Env = os.Environ()
+	cmd.SysProcAttr = childAttr()
 	cmd.Stdout, cmd.Stderr = log, log
 	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
+		r.t.Error(err)
+		return
 	}
+	r.cmd = cmd
+}
+
+func (r *restarter) stop() {
+	if r.cmd != nil {
+		r.cmd.Process.Kill()
+		r.cmd.Wait()
+		r.cmd = nil
+	}
+}
+
+// restart stops the collector and starts it again.
+func (r *restarter) restart() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.stop()
+	r.run()
+}
+
+// pid is the current process's.
+func (r *restarter) pid() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.cmd.Process.Pid
+}
+
+// start runs a collector until the test ends.
+func start(t *testing.T, name string, bin string, args ...string) *restarter {
+	t.Helper()
+	r := &restarter{t: t, bin: bin, args: args, log: filepath.Join(t.TempDir(), name+".log")}
+	r.run()
 	t.Cleanup(func() {
-		cmd.Process.Kill()
-		cmd.Wait()
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.stop()
 		if t.Failed() {
-			data, _ := os.ReadFile(log.Name())
+			data, _ := os.ReadFile(r.log)
 			t.Logf("%s log:\n%s", name, tail(string(data), 3000))
 		}
 	})
-	return cmd
+	return r
 }
 
 func tail(s string, n int) string {
@@ -101,9 +149,16 @@ func waitHTTP(t *testing.T, method, url string, want int) {
 
 func hotReloadCount(t *testing.T, port int) int {
 	t.Helper()
-	resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/api/v2/reload", port))
-	if err != nil {
-		t.Fatal(err)
+	// Fluent Bit's HTTP server is down for a moment while it reloads.
+	var resp *http.Response
+	var err error
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+		if resp, err = http.Get(fmt.Sprintf("http://127.0.0.1:%d/api/v2/reload", port)); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal(err)
+		}
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
@@ -115,7 +170,9 @@ func hotReloadCount(t *testing.T, port int) int {
 }
 
 const (
-	fbIn  = "[INPUT]\n    Name  cpu\n    Tag   t\n    Interval_Sec  %d\n"
+	// The dummy input exists on every system; the cpu input is not in the
+	// Windows build.
+	fbIn  = "[INPUT]\n    Name  dummy\n    Tag   t\n    Rate  %d\n"
 	fbOut = "[OUTPUT]\n    Name  null\n    Match *\n"
 )
 
@@ -155,9 +212,9 @@ func TestRealCollectors(t *testing.T) {
 	fbMain := filepath.Join(root, "fluent-bit.conf")
 	os.WriteFile(fbMain, []byte(fmt.Sprintf("[SERVICE]\n    HTTP_Server  On\n    HTTP_Listen  127.0.0.1\n    HTTP_Port    %d\n    Health_Check On\n    Hot_Reload   On\n@INCLUDE %s\n",
 		fbPort, filepath.ToSlash(filepath.Join(fbDir, "*.conf")))), 0o644)
-	fbProc := start(t, "fluent-bit", nil, fbBin, "-c", fbMain)
-	start(t, "alloy", nil, alloyBin, "run", alDir, fmt.Sprintf("--server.http.listen-addr=127.0.0.1:%d", alPort), "--storage.path="+filepath.Join(root, "alloy-data"), "--disable-reporting")
-	otProc := start(t, "otelcol", nil, otelBin, "--config="+filepath.Join(otDir, "010-base.yaml"), "--config="+filepath.Join(otDir, "020-extra.yaml"))
+	fbProc := start(t, "fluent-bit", fbBin, "-c", fbMain)
+	start(t, "alloy", alloyBin, "run", alDir, fmt.Sprintf("--server.http.listen-addr=127.0.0.1:%d", alPort), "--storage.path="+filepath.Join(root, "alloy-data"), "--disable-reporting")
+	otProc := start(t, "otelcol", otelBin, "--config="+filepath.Join(otDir, "010-base.yaml"), "--config="+filepath.Join(otDir, "020-extra.yaml"))
 	fbHealth := fmt.Sprintf("http://127.0.0.1:%d/api/v1/health", fbPort)
 	alBase := fmt.Sprintf("http://127.0.0.1:%d", alPort)
 	otHealth := fmt.Sprintf("http://127.0.0.1:%d/", otPort)
@@ -165,14 +222,27 @@ func TestRealCollectors(t *testing.T) {
 	waitHTTP(t, "GET", alBase+"/-/healthy", 200)
 	waitHTTP(t, "GET", otHealth, 200)
 
-	hup := func(p *exec.Cmd) settings.Step {
-		return settings.Step{Command: settings.Command{"kill", "-" + strconv.Itoa(int(syscall.SIGHUP)), strconv.Itoa(p.Process.Pid)}}
+	// reload makes a collector read its files again: SIGHUP, or on Windows
+	// (no signals) Fluent Bit's reload endpoint and a restart of the Collector,
+	// asked for by an HTTP call to the test's wrapper.
+	hup := func(p *restarter) settings.Step {
+		return settings.Step{Command: settings.Command{"kill", "-" + strconv.Itoa(int(syscall.SIGHUP)), strconv.Itoa(p.pid())}}
+	}
+	fbReload, otReload := hup(fbProc), hup(otProc)
+	if runtime.GOOS == "windows" {
+		fbReload = settings.Step{URL: fmt.Sprintf("http://127.0.0.1:%d/api/v2/reload", fbPort), Method: "POST"}
+		wrapper := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			otProc.restart()
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		t.Cleanup(wrapper.Close)
+		otReload = settings.Step{URL: wrapper.URL + "/restart", Method: "POST"}
 	}
 	e.cfg.Collectors = map[string]settings.Collector{
 		"fluent-bit": {
 			ConfigDir: fbDir, TimeoutSeconds: 30,
 			Validate: settings.Step{Command: settings.Command{fbBin, "--dry-run", "-c", "{main}"}},
-			Reload:   ptr(hup(fbProc)), Health: settings.Step{URL: fbHealth},
+			Reload:   ptr(fbReload), Health: settings.Step{URL: fbHealth},
 		},
 		"alloy": {
 			ConfigDir: alDir, TimeoutSeconds: 30,
@@ -185,7 +255,7 @@ func TestRealCollectors(t *testing.T) {
 		"otel-collector": {
 			ConfigDir: otDir, TimeoutSeconds: 30,
 			Validate: settings.Step{Command: settings.Command{otelBin, "validate", "--config={file}"}},
-			Reload:   ptr(hup(otProc)), Health: settings.Step{URL: otHealth},
+			Reload:   ptr(otReload), Health: settings.Step{URL: otHealth},
 		},
 	}
 	s := e.syncer()
