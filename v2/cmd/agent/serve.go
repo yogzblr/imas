@@ -15,6 +15,7 @@ import (
 	"github.com/yogzblr/imas/v2/internal/agent"
 	"github.com/yogzblr/imas/v2/internal/agentstats"
 	"github.com/yogzblr/imas/v2/internal/joblog"
+	"github.com/yogzblr/imas/v2/internal/proxy"
 	"github.com/yogzblr/imas/v2/internal/secret"
 	"github.com/yogzblr/imas/v2/internal/service"
 )
@@ -31,7 +32,11 @@ func serveCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	log := joblog.New(os.Stderr, "", 0, &secret.Masker{})
+	mask := &secret.Masker{}
+	if px, err := proxy.Load(c.Proxy); err == nil {
+		mask.Add(px.Secrets()...)
+	}
+	log := joblog.New(os.Stderr, "", 0, mask)
 	serve := func(ctx context.Context) error { return agent.Serve(ctx, c, agent.SelfExecutor, log) }
 	if ok, err := runAsWindowsService(c.ServiceName, serve); ok {
 		return err
@@ -54,11 +59,25 @@ func exitNoteCmd(args []string) error {
 	if err != nil {
 		return nil
 	}
-	switch os.Getenv("SERVICE_RESULT") {
-	case "oom-kill", "resources":
-		_ = agentstats.WriteNote(c.LockFile, agentstats.Limit)
+	if reason := exitNoteReason(os.LookupEnv); reason != "" {
+		_ = agentstats.WriteNote(c.LockFile, reason)
 	}
 	return nil
+}
+
+// exitNoteReason is the note to write for the verdict systemd gives in
+// $SERVICE_RESULT. Without the variable (systemd before 232) the verdict is
+// unknown, a kill by the memory limit cannot be told from a crash, and the
+// note says so instead of guessing.
+func exitNoteReason(lookup func(string) (string, bool)) string {
+	res, ok := lookup("SERVICE_RESULT")
+	switch {
+	case !ok:
+		return agentstats.Undetectable
+	case res == "oom-kill" || res == "resources":
+		return agentstats.Limit
+	}
+	return ""
 }
 
 // serviceCmd installs and controls the agent as a service.

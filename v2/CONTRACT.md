@@ -60,7 +60,8 @@ Different:
 - `agent_stats` is sent in full: `uptime_s`, `restarts` (kept on disk),
   `last_exit` (null, `watchdog`, `limit`, `update`, `crash`, `stop`),
   `rss_bytes`, `handles`, and `limits_not_applied` when a limit was asked for
-  and could not be set (docs/contract-H.md).
+  and could not be set, and `problems` (`stats_file`,
+  `limit_exit_undetectable`) (docs/contract-H.md).
 - Before its first sync the agent reports `state` `applied` with `hash` `""`.
   A backend must compare `hash`, not only `state`.
 - `run_as` works on Linux only; on Windows the job fails.

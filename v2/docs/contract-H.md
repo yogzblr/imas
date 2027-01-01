@@ -26,8 +26,14 @@ Choices where `BUILD-2.md` is silent, and what the first values are.
 - Jobs: the executor child gets `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` (both
   cases) and nothing else from the agent. The URL in the child's environment
   holds the password, as the variables need; it is visible to the job's own
-  user and root. The core replaces the password in the job's stdout, stderr and
-  error text. A job that cannot get its proxy credentials fails before it runs.
+  user and root. The core replaces the password, `user:password` and the URL
+  with credentials in everything that leaves the job: the result's stdout,
+  stderr, error text and structured output (JSON, with its escaped forms), and
+  the child's own stderr, which the agent copies line by line through the same
+  masker to its log. If masking left the structured output invalid it is dropped
+  and the job fails. The sync loop's log and `agent serve`'s log have a masker
+  that knows the credentials too. A job that cannot get its proxy credentials
+  fails before it runs.
 - The updater uses the proxy for the repository download.
 
 ## Sync isolation
@@ -119,13 +125,32 @@ written atomically.
 - `crash`: the file says the last run was still running and gave no reason,
   or it could not be read.
 - `watchdog`: the soft watchdog.
-- `update`: the updater writes `exit-note` (`update`) beside the lock file
+- `update`: the updater writes a note (`exit-note`, beside the lock file)
   before it stops the service, both for an update and for a rollback.
-- `limit`: systemd runs `agent exit-note` (`ExecStopPost`), which writes
-  `limit` when `$SERVICE_RESULT` is `oom-kill` or `resources`. **Linux with
-  systemd only.** On Windows a kill by the Job Object limit cannot be told
-  from a crash and is reported as `crash`. An exit-note never overrides
-  `watchdog`.
+- `limit`: systemd runs `agent exit-note` (`ExecStopPost`), which writes a
+  `limit` note when `$SERVICE_RESULT` is `oom-kill` or `resources`. **Linux with
+  systemd 232 or later only.** On Windows a kill by the Job Object limit cannot
+  be told from a crash and is reported as `crash`.
+- **systemd before 232 (RHEL 7's 219, SLES 12's 228) sets no `$SERVICE_RESULT`.**
+  No other signal works there that is not also set by a job that was killed for
+  its own limit (a parent cgroup's OOM counters can include kills in its children) or missing on
+  the RHEL 7 kernel (3.10 has no `oom_kill` counter). So on those hosts a kill
+  by the service memory limit is reported as `crash`, and `agent exit-note`
+  writes an `undetectable` note, after which `agent_stats.problems` carries
+  `limit_exit_undetectable` on every later report. The agent does not claim
+  `limit` there.
+- A note is `{reason, at, boot}` and is used once. It counts only if it is from
+  this boot, not older than 10 minutes and not from the future, and only for
+  endings it can explain (`update` for a stop or a stop that had to be
+  killed, `limit` for a crash; never over `watchdog`). The updater deletes its
+  note when the stop fails; a running agent deletes a note older than 10 minutes
+  on each health tick; `Begin` deletes whatever it finds. So a note left by a
+  stop that did not happen cannot relabel a later crash, except one that
+  comes within 10 minutes of it.
+- If the stats file cannot be kept (the state directory is not writable) the
+  agent logs it, carries on with a tracker that keeps nothing on disk, and the
+  report says `problems: ["stats_file"]`; `restarts` and `last_exit` are then
+  not reliable.
 - RSS is `VmRSS` (Linux) or the working set (Windows); handles are entries in
   `/proc/self/fd` or `GetProcessHandleCount`. Other systems report 0.
 

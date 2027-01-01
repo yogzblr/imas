@@ -50,6 +50,9 @@ type AgentStats struct {
 	// LimitsNotApplied names each limit that was asked for and could not be
 	// set on this host; the agent does not claim it.
 	LimitsNotApplied []string `json:"limits_not_applied,omitempty"`
+	// Problems names what is wrong with the agent's own bookkeeping, for
+	// example "stats_file" when restarts and last_exit cannot be kept on disk.
+	Problems []string `json:"problems,omitempty"`
 }
 
 // DefaultLimits are the first values (v2/docs/contract-H.md). They are

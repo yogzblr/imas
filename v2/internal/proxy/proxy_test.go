@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -63,9 +62,6 @@ func get(t *testing.T, tr *http.Transport, target string) (*http.Response, error
 }
 
 func TestThroughAuthenticatingProxy(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("credential file modes are checked by secfile's own Windows tests")
-	}
 	backend := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("hello")) }))
 	defer backend.Close()
 	pool := x509.NewCertPool()
@@ -137,9 +133,6 @@ func TestThroughAuthenticatingProxy(t *testing.T) {
 }
 
 func TestSecretsAndEnv(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("see above")
-	}
 	r, err := Load(&settings.Proxy{URL: "http://proxy.test:3128", NoProxy: "a.test", CredentialsFile: creds(t, "u:p@ss")})
 	if err != nil {
 		t.Fatal(err)

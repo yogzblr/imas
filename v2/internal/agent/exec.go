@@ -83,6 +83,9 @@ func userFrom(ctx context.Context) *userSwitch {
 	return sw
 }
 
+// childStderr is where the child's stderr goes, after masking; tests replace it.
+var childStderr io.Writer = os.Stderr
+
 // SelfExecutor starts this binary again for one action. The request goes to
 // the child on stdin, which stays open: when the job's context ends the core
 // closes it, and the child then stops what it started and answers with the
@@ -113,7 +116,10 @@ func SelfExecutor(ctx context.Context, req actions.Request) (actions.Response, e
 		return resp, err
 	}
 	var out bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, os.Stderr
+	// The child has the proxy password in its environment and may print it.
+	errOut := newMaskWriter(childStderr, maskFrom(ctx))
+	defer errOut.Close()
+	cmd.Stdout, cmd.Stderr = &out, errOut
 	cmd.WaitDelay = 5 * time.Second
 	g := prepare(cmd, sw, limitsFrom(ctx))
 

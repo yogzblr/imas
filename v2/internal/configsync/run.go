@@ -99,6 +99,9 @@ type syncer struct {
 	beat      func(maxQuiet time.Duration)
 }
 
+// logOut is where the sync loop logs; tests replace it.
+var logOut io.Writer = os.Stderr
+
 func newSyncer(cfg settings.ConfigSync) (*syncer, error) {
 	if err := CheckSettings(cfg); err != nil {
 		return nil, err
@@ -111,11 +114,17 @@ func newSyncer(cfg settings.ConfigSync) (*syncer, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The log knows the proxy credentials, so that nothing that quotes them
+	// (an error, a URL) can print them.
+	mask := &secret.Masker{}
+	if px, err := proxy.Load(cfg.Proxy); err == nil {
+		mask.Add(px.Secrets()...)
+	}
 	s := &syncer{
 		beat: func(time.Duration) {},
 		cfg:  cfg, client: client, now: time.Now, start: time.Now(), st: st,
 		url: strings.TrimRight(cfg.Sync.URL, "/") + "/v1/agent/sync",
-		log: joblog.New(os.Stderr, "", 0, &secret.Masker{}),
+		log: joblog.New(logOut, "", 0, mask),
 	}
 	for _, n := range CollectorNames {
 		if _, ok := cfg.Collectors[n]; ok {

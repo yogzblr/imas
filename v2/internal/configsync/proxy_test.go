@@ -1,5 +1,3 @@
-//go:build !windows
-
 package configsync
 
 import (

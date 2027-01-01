@@ -52,12 +52,14 @@ func Serve(ctx context.Context, c Config, run Executor, log *joblog.Logger) erro
 	if lockFile == "" {
 		lockFile = filepath.Join(c.StateDir, "agent.lock")
 	}
-	// What the agent reports about itself; a failure to keep it on disk is
-	// not a reason to stop.
+	// What the agent reports about itself. If the file cannot be kept, the
+	// agent logs it, carries on with a tracker that keeps nothing on disk and
+	// says so in its report: restarts and last_exit are then not reliable.
 	stats, err := agentstats.Begin(lockFile, nil)
 	if err != nil {
 		log.Log(joblog.Event{Scope: joblog.ScopeAgent, Phase: joblog.Failed, Err: fmt.Errorf("agent stats: %w", err)})
-		return err
+		stats = agentstats.Memory(nil)
+		stats.Problem("stats_file")
 	}
 	limits := c.limits()
 	unapplied = stats.LimitsNotApplied
@@ -105,7 +107,7 @@ func Serve(ctx context.Context, c Config, run Executor, log *joblog.Logger) erro
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		housekeeping(ctx, c, r, log)
+		housekeeping(ctx, c, r, log, stats)
 	}()
 
 	lanes := map[string]chan string{envelope.LaneExecutor: make(chan string), envelope.LaneControl: make(chan string)}
@@ -250,7 +252,7 @@ func writeHealth(c Config) error {
 }
 
 // housekeeping writes the health record and sweeps job directories.
-func housekeeping(ctx context.Context, c Config, r *Runner, log *joblog.Logger) {
+func housekeeping(ctx context.Context, c Config, r *Runner, log *joblog.Logger, stats *agentstats.Tracker) {
 	h, s := time.NewTicker(healthEvery), time.NewTicker(SweepEvery)
 	defer h.Stop()
 	defer s.Stop()
@@ -259,6 +261,7 @@ func housekeeping(ctx context.Context, c Config, r *Runner, log *joblog.Logger) 
 		case <-ctx.Done():
 			return
 		case <-h.C:
+			stats.DropStaleNote()
 			if err := writeHealth(c); err != nil {
 				log.Log(joblog.Event{Scope: joblog.ScopeAgent, Phase: joblog.Failed, Err: err})
 			}
