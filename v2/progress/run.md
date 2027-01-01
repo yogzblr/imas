@@ -8,7 +8,7 @@ Integration branch: v2-agent2 (from origin/main ceb73bea). Plan: v2/BUILD-2.md.
 ## Waves
 | Wave | Streams | Status |
 |---|---|---|
-| 1 | H, W | running (both subagents started in worktrees) |
+| 1 | H, W | W merged; H (#364) in review round 2 of 3, waiting on user answers H1-H3 |
 | 2 | C | waiting |
 | 3 | E, J, U, F | waiting (needs contract approval) |
 | 4 | D | waiting |
@@ -19,7 +19,7 @@ Integration branch: v2-agent2 (from origin/main ceb73bea). Plan: v2/BUILD-2.md.
 | Stream | Branch | PR | CI | Review | Notes |
 |---|---|---|---|---|---|
 | H | v2/H-clean (squashed from v2/H; v2/H kept) | #364 (draft; #363 closed) | green (all checks, incl. Windows, arm64, licences) | round 1 fixes done; clean squash (identical tree to c6fe6717) removes fake-literal gitleaks hit; CI green (22 pass) on 9058e62e; review round 2 of 3: blocker B1 (exit-note overwrites update note on systemd 219) + nits sent back; encryption scope and H1/H2 await user | not merged; 3 open questions to user |
-| W | v2/W | #362 (draft) | green before rework | round 1 fixed (Linux goss missing service); CI green (16 pass) on c5da4a4d; round 2 of 3 review running | run_as removed per user decision; refusal tests added |
+| W | v2/W | #362 MERGED (adf2f6d5) | green (16 pass) on c5da4a4d | 2 review rounds, final clean | run_as unsupported on Windows by user decision; Linux+Windows goss missing-service fails |
 
 ## Open questions for the user
 H1. https proxy `ca_file` must be added to the transport roots (Go uses one pool), widening the sync client's pinned CA. Accept?
