@@ -13,6 +13,7 @@ import (
 
 	"github.com/yogzblr/imas/v2/internal/actions"
 	"github.com/yogzblr/imas/v2/internal/proctree"
+	"github.com/yogzblr/imas/v2/internal/settings"
 )
 
 // ChildCommand is the hidden verb under which the binary runs one action.
@@ -54,10 +55,36 @@ func withUser(ctx context.Context, sw *userSwitch) context.Context {
 	return context.WithValue(ctx, switchKey{}, sw)
 }
 
+type limitsKey struct{}
+
+// withLimits sets the limits of the executor that SelfExecutor starts.
+func withLimits(ctx context.Context, l settings.Limits) context.Context {
+	return context.WithValue(ctx, limitsKey{}, l)
+}
+
+func limitsFrom(ctx context.Context) settings.Limits {
+	l, _ := ctx.Value(limitsKey{}).(settings.Limits)
+	return l
+}
+
+// unapplied is told which limits could not be set on this host, so that the
+// self-report does not claim them. It is set by Serve.
+var unapplied = func(...string) {}
+
+type extraEnvKey struct{}
+
+// withEnv adds variables to the child's environment, after ChildEnv's own.
+func withEnv(ctx context.Context, env []string) context.Context {
+	return context.WithValue(ctx, extraEnvKey{}, env)
+}
+
 func userFrom(ctx context.Context) *userSwitch {
 	sw, _ := ctx.Value(switchKey{}).(*userSwitch)
 	return sw
 }
+
+// childStderr is where the child's stderr goes, after masking; tests replace it.
+var childStderr io.Writer = os.Stderr
 
 // SelfExecutor starts this binary again for one action. The request goes to
 // the child on stdin, which stays open: when the job's context ends the core
@@ -81,14 +108,20 @@ func SelfExecutor(ctx context.Context, req actions.Request) (actions.Response, e
 	cmd := exec.Command(exe, ChildCommand)
 	cmd.Dir = req.Job.Dir
 	cmd.Env = ChildEnv(req.Job.Dir, sw)
+	if extra, ok := ctx.Value(extraEnvKey{}).([]string); ok {
+		cmd.Env = append(cmd.Env, extra...)
+	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return resp, err
 	}
 	var out bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, os.Stderr
+	// The child has the proxy password in its environment and may print it.
+	errOut := newMaskWriter(childStderr, maskFrom(ctx))
+	defer errOut.Close()
+	cmd.Stdout, cmd.Stderr = &out, errOut
 	cmd.WaitDelay = 5 * time.Second
-	g := prepare(cmd, sw)
+	g := prepare(cmd, sw, limitsFrom(ctx))
 
 	if err := cmd.Start(); err != nil {
 		g.close()

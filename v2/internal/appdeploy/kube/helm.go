@@ -1,6 +1,7 @@
 package kube
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -36,6 +37,7 @@ import (
 	"helm.sh/helm/v4/pkg/strvals"
 
 	reg "github.com/yogzblr/imas/v2/internal/appdeploy/registry"
+	"github.com/yogzblr/imas/v2/internal/jobcrypt"
 )
 
 type helmArgs struct {
@@ -416,6 +418,23 @@ func summary(r *release.Release) map[string]any {
 	return m
 }
 
+// purgeCaches removes what helm has put in its repository and content caches,
+// which this process made for the job and nothing else uses.
+func (he *helmEnv) purgeCaches() {
+	for _, d := range []string{he.settings.RepositoryCache, he.settings.ContentCache} {
+		if d == "" {
+			continue
+		}
+		entries, err := os.ReadDir(d)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			_ = os.RemoveAll(filepath.Join(d, e.Name()))
+		}
+	}
+}
+
 // loadChart fetches the chart if it is remote, and loads it.
 func (he *helmEnv) loadChart(ctx context.Context, ref chartRef) (*chart.Chart, error) {
 	path := ref.locate
@@ -426,12 +445,25 @@ func (he *helmEnv) loadChart(ctx context.Context, ref chartRef) (*chart.Chart, e
 		if err != nil {
 			return nil, fmt.Errorf("chart %s cannot be fetched: %s", sourceName(ref.locate), err)
 		}
-		path = p
+		// Written by this process, sealed with the job's key.
+		data, err := jobcrypt.ReadFile(p, maxChart)
+		if err != nil {
+			return nil, fmt.Errorf("chart cannot be loaded: %s", err)
+		}
+		c, err := loader.LoadArchive(bytes.NewReader(data))
+		if err != nil {
+			return nil, fmt.Errorf("chart cannot be loaded: %s", err)
+		}
+		return c, nil
 	default: // OCI
 		po := action.ChartPathOptions{Version: ref.version}
 		in := action.NewInstall(he.cfg)
 		in.ChartPathOptions = po
 		in.SetRegistryClient(he.reg)
+		// Helm writes the pulled chart into its caches, in clear, as a library
+		// of this process would. The caches are emptied as soon as the chart
+		// is in memory, or the pull failed.
+		defer he.purgeCaches()
 		p, err := in.ChartPathOptions.LocateChart(ref.locate, he.settings)
 		if err != nil {
 			return nil, fmt.Errorf("chart %s cannot be fetched: %s", sourceName(ref.locate), urlErr(err))

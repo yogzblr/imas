@@ -19,8 +19,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -83,15 +81,9 @@ func Run(ctx context.Context, a Args) (res Result, err error) {
 		return res, err
 	}
 
-	dir, err := os.MkdirTemp("", "imas-goss-")
-	if err != nil {
-		return res, errors.New("goss: cannot make a working directory")
-	}
-	defer os.RemoveAll(dir)
-	spec := filepath.Join(dir, "goss.yaml")
-	if err := os.WriteFile(spec, []byte(a.Gossfile), 0o600); err != nil {
-		return res, errors.New("goss: cannot write the gossfile")
-	}
+	// The gossfile stays in memory: the loader below is the only reader.
+	spec := keepSpec(a.Gossfile)
+	defer dropSpec(spec)
 	cfg, err := util.NewConfig(util.WithSpecFile(spec))
 	if err != nil {
 		return res, fmt.Errorf("goss: %w", err)

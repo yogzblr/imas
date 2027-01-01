@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yogzblr/imas/v2/internal/agentstats"
 	"github.com/yogzblr/imas/v2/internal/health"
 	"github.com/yogzblr/imas/v2/internal/lock"
 	"github.com/yogzblr/imas/v2/internal/service"
@@ -260,7 +261,10 @@ func (u *Updater) Apply(ctx context.Context, record []byte) (Result, error) {
 		return fail(cause)
 	}
 
+	// So that the agent that starts next reports why the last one ended.
+	_ = agentstats.WriteNote(u.Cfg.LockFile, agentstats.Update)
 	if err := u.Svc.Stop(dctx, u.Cfg.ServiceName); err != nil {
+		agentstats.RemoveNote(u.Cfg.LockFile) // nothing ended, nothing to explain
 		return fail(fmt.Errorf("stop the service: %w", err))
 	}
 	j.Phase = phaseSwapping
@@ -577,7 +581,9 @@ func (u *Updater) finish(j journal) error {
 // rollback puts the previous agent back and starts it if it was running.
 func (u *Updater) rollback(ctx context.Context, j journal) error {
 	u.Log.Warn("update: rolling back", "phase", j.Phase, "from", j.From, "to", j.To)
+	_ = agentstats.WriteNote(u.Cfg.LockFile, agentstats.Update)
 	if err := u.Svc.Stop(ctx, u.Cfg.ServiceName); err != nil {
+		agentstats.RemoveNote(u.Cfg.LockFile)
 		return fmt.Errorf("stop the service: %w", err)
 	}
 	cur, err := fileSHA256(u.Cfg.AgentPath)

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/yogzblr/imas/v2/internal/proxy"
 	"github.com/yogzblr/imas/v2/internal/secfile"
 	"github.com/yogzblr/imas/v2/internal/settings"
 )
@@ -72,6 +73,9 @@ func validateConfig(c settings.Updater) error {
 	}
 	if strings.Contains(c.Repository, "://") && !strings.HasPrefix(c.Repository, "https://") {
 		return errors.New("repository must be a folder or an https URL")
+	}
+	if err := proxy.Check(c.Proxy); err != nil {
+		return err
 	}
 	if c.StablePeriodSeconds < 0 {
 		return errors.New("stable_period_seconds is negative")

@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/yogzblr/imas/v2/internal/proxy"
 )
 
 // maxBinary caps what is read from a repository.
@@ -103,10 +105,16 @@ func (u *Updater) openHTTPS(ctx context.Context, base string, parts []string) (i
 		}
 		tc.RootCAs = pool
 	}
+	tr := &http.Transport{TLSClientConfig: tc}
+	px, err := proxy.Load(u.Cfg.Proxy)
+	if err != nil {
+		return nil, err
+	}
+	px.Apply(tr) // none without a setting: the environment is not read
 	origin, _ := url.Parse(base)
 	client := &http.Client{
 		Timeout:   30 * time.Minute,
-		Transport: &http.Transport{TLSClientConfig: tc, Proxy: http.ProxyFromEnvironment},
+		Transport: tr,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) > 3 || req.URL.Scheme != "https" || req.URL.Host != origin.Host {
 				return errors.New("redirect leaves the repository")

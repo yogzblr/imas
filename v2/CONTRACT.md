@@ -59,8 +59,11 @@ Different:
   rendered as text first (see "Templates").
 - `manifests` in a sync response carries exactly two manifests (the tenant's and
   `*`), each signed alone; "the merged manifest list" is their merge.
-- `agent_stats` carries `uptime_s`; `restarts` is always 0 and the rest is left
-  out.
+- `agent_stats` is sent in full: `uptime_s`, `restarts` (kept on disk),
+  `last_exit` (null, `watchdog`, `limit`, `update`, `crash`, `stop`),
+  `rss_bytes`, `handles`, and `limits_not_applied` when a limit was asked for
+  and could not be set, and `problems` (`stats_file`,
+  `limit_exit_undetectable`, `watchdog_lock_failed`) (docs/contract-H.md).
 - Before its first sync the agent reports `state` `applied` with `hash` `""`.
   A backend must compare `hash`, not only `state`.
 - `run_as` works on Linux only. On Windows it is not supported, by decision
@@ -580,8 +583,7 @@ forced one. Each is the narrower option.
   why the last response was refused (`rejected: ...`, `expired manifest`), since
   no collector owns that failure. `collector_status` is always present, with an
   entry for every installed collector.
-- `agent_stats` carries `uptime_s`; `restarts` is always 0 and the rest
-  is left out.
+- `agent_stats` is sent in full (see the note above and docs/contract-H.md).
 
 ### Verification and what is remembered
 
