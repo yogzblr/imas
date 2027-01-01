@@ -54,6 +54,7 @@ type agentRec struct {
 	level         string
 	certPub       ed25519.PublicKey
 	health        json.RawMessage
+	healthTS      int64
 }
 
 type hub struct {
@@ -93,6 +94,7 @@ type logLine struct {
 	Status int    `json:"status"`
 	Agent  string `json:"agent,omitempty"`
 	Fault  string `json:"fault,omitempty"`
+	Detail string `json:"detail,omitempty"`
 }
 
 type publication struct {
@@ -144,6 +146,7 @@ func serveHub(ctx context.Context, args []string, stdout io.Writer) error {
 	lease := fs.Duration("lease", 120*time.Second, "job lease length")
 	enrolMode := fs.String("enrol", "auto", "auto: issue at once; manual: wait for POST /admin/enrol/{id}")
 	accept := fs.Bool("accept-binding", false, "FAKE: treat a binding whose nonce is valid as verified without checking the cloud signature")
+	unsafe := fs.Bool("unsafe-listen", false, "UNSAFE: allow -admin-addr on a non-loopback address; the admin API has no authentication and can queue jobs and move the clock")
 	aud := fs.String("aud", "enrol.test", "audience an enrolment token must carry")
 	ready := fs.String("ready-file", "", "write the listen addresses here as JSON once listening")
 	logFile := fs.String("log", "", "append each request as a JSON line to this file")
@@ -219,6 +222,11 @@ func serveHub(ctx context.Context, args []string, stdout io.Writer) error {
 		ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: pool, Time: h.now}
 	enrolTLS := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}, Time: h.now}
 
+	if !*unsafe {
+		if err := loopbackOnly(*adminAddr); err != nil {
+			return err
+		}
+	}
 	ln := func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) }
 	la, err := ln(*agentAddr)
 	if err != nil {
@@ -243,7 +251,7 @@ func serveHub(ctx context.Context, args []string, stdout io.Writer) error {
 	mk := func(handler http.Handler, cfg *tls.Config) *http.Server {
 		return &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, TLSConfig: cfg}
 	}
-	servers := []*http.Server{mk(h.agentMux(), agentTLS), mk(h.enrolMux(), enrolTLS), mk(h.adminMux(), nil)}
+	servers := []*http.Server{mk(h.agentMux(), agentTLS), mk(h.enrolMux(), enrolTLS), mk(loopbackHosts(h.adminMux()), nil)}
 	errc := make(chan error, 3)
 	for i, l := range []net.Listener{la, le, ld} {
 		go func() {
@@ -285,10 +293,28 @@ type ctxKey struct{}
 // handler gets the agent identity (nil on the enrol host).
 type handler func(w http.ResponseWriter, r *http.Request, id *identity)
 
-func apiError(w http.ResponseWriter, status int, code, msg string) {
+// codeMessage is the only text a client ever gets; the detail of a refusal is
+// kept in the hub's log (logLine.Detail), so that an error never echoes input.
+var codeMessage = map[string]string{
+	"bad_request": "the request is not valid", "identity_mismatch": "the request names another agent",
+	"unauthorized": "not authorised", "forbidden": "not allowed", "decommissioned": "agent is decommissioned",
+	"not_found": "not found", "gone": "no longer available", "conflict": "conflicts with an earlier request",
+	"payload_too_large": "request too large", "rate_limited": "too many requests", "unavailable": "try again later",
+	"token_used": "token already used", "token_expired": "token expired",
+	"fingerprint_mismatch": "fingerprint differs", "continuity_mismatch": "continuity value differs",
+	"lease_lost": "lease lost", "result_conflict": "a final result is already stored",
+	"bad_signature": "signature does not verify", "bad_proof": "proof does not verify",
+	"unknown_nonce": "nonce unknown, used or expired", "stale_message": "message is older than one already accepted",
+}
+
+// apiError answers with the standard message for code. detail is for the log.
+func apiError(w http.ResponseWriter, status int, code, detail string) {
+	if b, ok := w.(*buffer); ok {
+		b.detail = detail
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": code, "message": msg}})
+	json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": code, "message": codeMessage[code]}})
 }
 
 func writeJSON2(w http.ResponseWriter, status int, v any) {
@@ -312,6 +338,7 @@ func parseSPIFFE(u *url.URL) (identity, bool) {
 type buffer struct {
 	hdr    http.Header
 	status int
+	detail string
 	body   bytes.Buffer
 }
 
@@ -326,7 +353,7 @@ func (b *buffer) Write(p []byte) (int, error) { b.WriteHeader(200); return b.bod
 // route wraps a handler: identity from the certificate, request size cap,
 // faults, logging. Pattern is "METHOD /path" as the mux sees it.
 func (h *hub) route(mux *http.ServeMux, host, pattern string, needID bool, maxBody int64, fn handler) {
-	h.routes = append(h.routes, pattern)
+	h.routes = append(h.routes, host+" "+pattern)
 	mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		var id *identity
 		agent := ""
@@ -365,7 +392,7 @@ func (h *hub) route(mux *http.ServeMux, host, pattern string, needID bool, maxBo
 		}
 		out := &buffer{hdr: http.Header{}}
 		defer func() {
-			h.record(logLine{Time: time.Now().UTC().Format(time.RFC3339Nano), Host: host, Method: r.Method, Path: r.URL.Path, Status: out.status, Agent: agent, Fault: applied})
+			h.record(logLine{Time: time.Now().UTC().Format(time.RFC3339Nano), Host: host, Method: r.Method, Path: r.URL.Path, Status: out.status, Agent: agent, Fault: applied, Detail: out.detail})
 		}()
 		for _, f := range fl { // faults that act before the handler
 			switch f.Kind {
@@ -510,4 +537,34 @@ func readBody(w http.ResponseWriter, r *http.Request, schema string) ([]byte, bo
 		}
 	}
 	return data, true
+}
+
+// loopbackOnly refuses a listen address that is not a loopback IP. A name is
+// refused too: it could resolve to anything.
+func loopbackOnly(addr string) error {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return err
+	}
+	if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+		return fmt.Errorf("serve-hub: -admin-addr %q is not a loopback address; the admin API has no authentication (-unsafe-listen overrides this, and is unsafe)", addr)
+	}
+	return nil
+}
+
+// loopbackHosts answers 403 to a request whose Host header is not a loopback
+// address or "localhost", which is what a browser tricked by DNS rebinding sends.
+func loopbackHosts(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := r.Host
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		host = strings.Trim(host, "[]")
+		if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+			http.Error(w, "forbidden host", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }

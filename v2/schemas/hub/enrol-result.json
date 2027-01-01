@@ -35,8 +35,10 @@
         "binding_level": {
           "enum": [
             "reported",
-            "verified"
-          ]
+            "verified",
+            "verified-fake"
+          ],
+          "description": "verified-fake is written only by the test hub"
         },
         "x25519_key_id": {
           "type": "string"

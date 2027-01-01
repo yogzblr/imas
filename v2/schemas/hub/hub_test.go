@@ -26,7 +26,7 @@ func TestExamples(t *testing.T) {
 		return "[" + strings.Join(d, ",") + "]"
 	}
 	health := func(d string) string {
-		return fmt.Sprintf(`{"version":1,"agent_id":"a1","ts":1,"facts_hash":%q,"facts":{"os":"linux"},`+
+		return fmt.Sprintf(`{"type":"health.v1","version":1,"agent_id":"a1","ts":1,"facts_hash":%q,"facts":{"os":"linux"},`+
 			`"host":{"uptime_s":1,"cpu_permille":1,"mem_used_bytes":1},"core":{"rss_bytes":1,"cpu_permille":1,"handles":1},"disks":%s,"signature":"AAAA"}`, h64, d)
 	}
 	cases := []struct {
@@ -43,6 +43,8 @@ func TestExamples(t *testing.T) {
 		{"health-request", health(disks(16)), true},
 		{"health-request", health(disks(17)), false},
 		{"health-request", strings.Replace(health("[]"), `"uptime_s":1`, `"uptime_s":1.5`, 1), false}, // integers only
+		{"health-request", strings.Replace(health("[]"), `"type":"health.v1",`, "", 1), false},        // no domain separator
+		{"health-request", strings.Replace(health("[]"), "health.v1", "job-result", 1), false},
 		{"enrol-result", `{"result":"refused","reason":"no"}`, true},
 		{"enrol-result", `{"result":"refused"}`, false},
 		{"enrol-result", `{"result":"decommissioned"}`, true},

@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -256,6 +257,12 @@ func TestEnrolRenewDecommission(t *testing.T) {
 	other := a.enrolBody(tok)
 	other["os"] = "windows"
 	e.wantStatus(e.client(nil), e.enrol, "POST", "/v1/enrol", other, 409)
+	// request_id needs 128 bits that look random.
+	for _, bad := range []string{"short", strings.Repeat("A", 22), "not base64url!!!!!!!!!!!!"} {
+		weak := newTestAgent(t)
+		weak.reqID = bad
+		e.wantStatus(e.client(nil), e.enrol, "POST", "/v1/enrol", weak.enrolBody(e.token(t)), 400)
+	}
 	// A used-up token, a bad token and a bad proof.
 	b := newTestAgent(t)
 	e.wantStatus(e.client(nil), e.enrol, "POST", "/v1/enrol", b.enrolBody(tok), 401)
@@ -303,7 +310,7 @@ func TestEnrolRenewDecommission(t *testing.T) {
 	signRenew := func(label, withCert string) []byte {
 		ts := time.Now().Unix()
 		parsed, _ := x509.ParseCertificateRequest(a2.csr)
-		sig := ed25519.Sign(oldKey, sha([]byte(fmt.Sprintf("%s\n%s\n%d\n%s", label, "a-enrolled1", ts, hex.EncodeToString(sha(parsed.Raw))))))
+		sig := ed25519.Sign(oldKey, sha([]byte(fmt.Sprintf("%s\nacme\n%s\n%d\n%s", label, "a-enrolled1", ts, hex.EncodeToString(sha(parsed.Raw))))))
 		m := map[string]any{"csr_pem": string(pemEncode("CERTIFICATE REQUEST", a2.csr)), "x25519": a2.x, "ts": ts, "signature": base64.StdEncoding.EncodeToString(sig)}
 		if withCert != "" {
 			m["certificate_pem"] = withCert
@@ -332,7 +339,7 @@ func TestEnrolRenewDecommission(t *testing.T) {
 	oldKey = a2.key
 	ts := time.Now().Add(2 * time.Hour).Unix() // the hub's clock moved; so does the request's
 	parsed, _ := x509.ParseCertificateRequest(a3.csr)
-	sig := ed25519.Sign(oldKey, sha([]byte(fmt.Sprintf("renew-expired\na-enrolled1\n%d\n%s", ts, hex.EncodeToString(sha(parsed.Raw))))))
+	sig := ed25519.Sign(oldKey, sha([]byte(fmt.Sprintf("renew-expired\nacme\na-enrolled1\n%d\n%s", ts, hex.EncodeToString(sha(parsed.Raw))))))
 	graceBody := map[string]any{"csr_pem": string(pemEncode("CERTIFICATE REQUEST", a3.csr)), "x25519": a3.x, "ts": ts,
 		"signature": base64.StdEncoding.EncodeToString(sig)}
 	// The certificate in the body is the one a2 holds (the first was replaced).
@@ -362,7 +369,7 @@ func TestDecommission(t *testing.T) {
 	mc := e.client(&a.cert)
 
 	ts := time.Now().Unix()
-	sig := ed25519.Sign(a.key, sha([]byte(fmt.Sprintf("decommission\n%s\n%d", "a-dec1", ts))))
+	sig := ed25519.Sign(a.key, sha([]byte(fmt.Sprintf("decommission\nacme\n%s\n%d", "a-dec1", ts))))
 	req := map[string]any{"agent_id": "a-dec1", "ts": ts, "signature": base64.StdEncoding.EncodeToString(sig)}
 	bad := map[string]any{"agent_id": "a-dec1", "ts": ts + 1, "signature": req["signature"]}
 	e.wantStatus(mc, e.agent, "POST", "/v1/decommission", bad, 401)
@@ -398,7 +405,7 @@ func TestVerifiedBinding(t *testing.T) {
 		a.take(t, e.wantStatus(c, e.enrol, "GET", "/v1/enrol/"+a.reqID, nil, 200))
 		want := "reported"
 		if accept {
-			want = "verified"
+			want = "verified-fake" // never "verified": nothing was checked
 		}
 		if a.result["binding_level"] != want {
 			t.Fatal(a.result)
@@ -529,8 +536,15 @@ func TestJobsLeasesResultsAndFaults(t *testing.T) {
 		t.Fatal("finished job still pending")
 	}
 	e.wantStatus(c, e.agent, "POST", path+"/lease", nil, 409)
-	// Too large.
-	e.wantStatus(c, e.agent, "POST", path+"/result", bytes.Repeat([]byte("x"), envelope.MaxRecord+5000), 413)
+	// The cap is exactly 5,000,000 bytes: at the cap the body is read (and is not
+	// a record), one byte over it is refused as too large.
+	e.wantStatus(c, e.agent, "POST", path+"/result", bytes.Repeat([]byte("x"), envelope.MaxRecord), 400)
+	e.wantStatus(c, e.agent, "POST", path+"/result", bytes.Repeat([]byte("x"), envelope.MaxRecord+1), 413)
+	// After a final result a "started" is refused.
+	started := res
+	started.Status = "started"
+	recS, _ := envelope.SealResult(started, job.ResultKey, []byte(`{}`), ed25519.NewKeyFromSeed(cfg.SignSeed))
+	e.wantStatus(c, e.agent, "POST", path+"/result", recS, 409)
 }
 
 func TestHealthUpdateAndSet(t *testing.T) {
@@ -541,7 +555,7 @@ func TestHealthUpdateAndSet(t *testing.T) {
 	facts := map[string]any{"os": "linux", "arch": "amd64", "cpu_logical": 4, "mem_total_bytes": 8 << 30, "cloud": nil}
 	fc, _ := canon.Marshal(facts)
 	sum := sha(fc)
-	doc := map[string]any{"version": 1, "agent_id": "a-test0001", "ts": time.Now().Unix(), "facts_hash": hex.EncodeToString(sum), "facts": facts,
+	doc := map[string]any{"type": "health.v1", "version": 1, "agent_id": "a-test0001", "ts": time.Now().Unix(), "facts_hash": hex.EncodeToString(sum), "facts": facts,
 		"host": map[string]any{"uptime_s": 10, "cpu_permille": 5, "mem_used_bytes": 1000},
 		"core": map[string]any{"rss_bytes": 1000, "cpu_permille": 1, "handles": 9}, "disks": []any{}}
 	sign := func(d map[string]any) []byte {
@@ -564,6 +578,15 @@ func TestHealthUpdateAndSet(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.wantStatus(c, e.agent, "POST", "/v1/agent/health", good, 204)
+	e.wantStatus(c, e.agent, "POST", "/v1/agent/health", good, 409) // the same ts again: a replay
+	doc["ts"] = time.Now().Unix() - 100
+	e.wantStatus(c, e.agent, "POST", "/v1/agent/health", sign(doc), 409) // an older message
+	doc["ts"] = time.Now().Unix() + 100
+	e.wantStatus(c, e.agent, "POST", "/v1/agent/health", sign(doc), 204)
+	delete(doc, "type")
+	e.wantStatus(c, e.agent, "POST", "/v1/agent/health", sign(doc), 400) // no domain separator
+	doc["type"] = "health.v1"
+	doc["ts"] = time.Now().Unix() + 200
 	doc["facts_hash"] = strings.Repeat("0", 64)
 	e.wantStatus(c, e.agent, "POST", "/v1/agent/health", sign(doc), 400)
 	e.wantStatus(c, e.agent, "POST", "/v1/agent/health", append(bytes.Repeat([]byte(" "), 16384), good...), 413)
@@ -610,56 +633,202 @@ func TestHealthUpdateAndSet(t *testing.T) {
 	}
 }
 
-func TestEveryRouteIsDocumented(t *testing.T) {
-	h := &hub{}
-	h.agentMux()
-	h.enrolMux()
-	if len(h.routes) != 13 {
-		t.Fatalf("only %d routes: %v", len(h.routes), h.routes)
-	}
-	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "agent-hub-api.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, r := range h.routes {
-		if !strings.Contains(string(doc), "`"+r+"`") {
-			t.Errorf("route %q is not in docs/agent-hub-api.md", r)
-		}
-	}
-}
-
-// Every proposed tag used in the document is in the closing list, and the list
-// has nothing else.
-func TestProposedListIsComplete(t *testing.T) {
+func readDoc(t *testing.T) string {
+	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("..", "..", "docs", "agent-hub-api.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, list, ok := strings.Cut(string(raw), "## Everything marked proposed")
+	return string(raw)
+}
+
+// The route table of the document and the routes the hub registers are the
+// same set, and every row says fixed or carries a proposed tag.
+func TestRouteTableMatchesHub(t *testing.T) {
+	h := &hub{}
+	h.agentMux()
+	h.enrolMux()
+	have := map[string]bool{}
+	for _, r := range h.routes {
+		have[r] = true
+	}
+	rowRE := regexp.MustCompile("^\\| (agent|enrol) \\| `((?:GET|POST|PUT|DELETE) [^`]+)` \\|.*\\| ([^|]+) \\|$")
+	doc := map[string]bool{}
+	for _, line := range strings.Split(readDoc(t), "\n") {
+		m := rowRE.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		key := m[1] + " " + m[2]
+		if doc[key] {
+			t.Errorf("route %s is listed twice", key)
+		}
+		doc[key] = true
+		if !strings.Contains(m[3], "**fixed**") && !regexp.MustCompile(`\[P\d+\]`).MatchString(m[3]) {
+			t.Errorf("route %s has no fixed or proposed status: %q", key, m[3])
+		}
+	}
+	for r := range have {
+		if !doc[r] {
+			t.Errorf("the hub serves %s, the document's table does not list it", r)
+		}
+	}
+	for r := range doc {
+		if !have[r] {
+			t.Errorf("the document lists %s, the hub does not serve it", r)
+		}
+	}
+	if len(have) == 0 {
+		t.Fatal("no routes")
+	}
+}
+
+// Every proposed tag used in the document is in the closing list exactly once,
+// the list is numbered 1..N without gaps, and it has nothing else.
+func TestProposedListIsComplete(t *testing.T) {
+	body, list, ok := strings.Cut(readDoc(t), "## Everything marked proposed")
 	if !ok {
 		t.Fatal("no closing list")
 	}
-	used := map[string]bool{}
+	used := map[int]bool{}
 	for _, m := range regexp.MustCompile(`\[P(\d+)\]`).FindAllStringSubmatch(body, -1) {
-		used[m[1]] = true
+		n, _ := strconv.Atoi(m[1])
+		used[n] = true
 	}
-	listed := map[string]bool{}
+	var order []int
+	count := map[int]int{}
 	for _, line := range strings.Split(list, "\n") {
 		if m := regexp.MustCompile(`^- \[P(\d+)\] `).FindStringSubmatch(line); m != nil {
-			listed[m[1]] = true
+			n, _ := strconv.Atoi(m[1])
+			order = append(order, n)
+			count[n]++
 		}
 	}
-	if len(used) == 0 {
+	if len(used) == 0 || len(order) == 0 {
 		t.Fatal("no tags")
 	}
-	for k := range used {
-		if !listed[k] {
-			t.Errorf("P%s is used but not listed", k)
+	for i, n := range order {
+		if n != i+1 {
+			t.Errorf("list entry %d is numbered P%d: the numbering must run 1, 2, 3, ... without gaps", i+1, n)
+		}
+		if count[n] != 1 {
+			t.Errorf("P%d is in the closing list %d times", n, count[n])
 		}
 	}
-	for k := range listed {
-		if !used[k] {
-			t.Errorf("P%s is listed but never used", k)
+	for n := range used {
+		if count[n] == 0 {
+			t.Errorf("P%d is used but not listed", n)
 		}
 	}
+	for n := range count {
+		if !used[n] {
+			t.Errorf("P%d is listed but never used", n)
+		}
+	}
+}
+
+func TestAdminIsLoopbackOnly(t *testing.T) {
+	for addr, ok := range map[string]bool{"127.0.0.1:0": true, "[::1]:0": true, "0.0.0.0:0": false, "localhost:0": false, "10.0.0.1:0": false, ":0": false} {
+		if err := loopbackOnly(addr); (err == nil) != ok {
+			t.Errorf("%s: %v", addr, err)
+		}
+	}
+	dir := t.TempDir()
+	must(t, "init", "-dir", dir)
+	err := serveHub(context.Background(), []string{"-backend", filepath.Join(dir, "backend.json"), "-admin-addr", "0.0.0.0:0"}, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "loopback") {
+		t.Fatalf("non-loopback admin address accepted: %v", err)
+	}
+	// A browser tricked by DNS rebinding sends another Host header.
+	e := startHub(t)
+	for host, want := range map[string]int{e.adminAddr: 200, "localhost:80": 200, "evil.example": 403, "evil.example:" + e.adminAddr[strings.LastIndex(e.adminAddr, ":")+1:]: 403, "10.1.2.3": 403} {
+		req, _ := http.NewRequest("GET", "http://"+e.adminAddr+"/admin/log", nil)
+		req.Host = host
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("Host %q: %d, want %d", host, resp.StatusCode, want)
+		}
+	}
+}
+
+// A refusal never echoes what the client sent: the body carries a code and a
+// fixed message, the detail is in the hub's log.
+func TestErrorsDoNotEchoInput(t *testing.T) {
+	e := startHub(t)
+	c := e.client(nil)
+	secret := "S3CR3T-marker-value"
+	code, body, _ := e.do(c, e.enrol, "POST", "/v1/enrol", map[string]any{"request_id": secret, "enrolment_jwt": secret, "unknown": secret})
+	if code != 400 || strings.Contains(string(body), secret) {
+		t.Fatal(code, string(body))
+	}
+	a := newTestAgent(t)
+	for _, tok := range []string{secret + "." + secret + "." + secret, e.token(t, "-aud", "someone.else")} {
+		code, body, _ = e.do(c, e.enrol, "POST", "/v1/enrol", a.enrolBody(tok))
+		if code != 401 || strings.Contains(string(body), secret) || strings.Contains(string(body), "audience") {
+			t.Fatal(code, string(body))
+		}
+		if err := hubschema.Validate("error", body); err != nil {
+			t.Fatal(err, string(body))
+		}
+	}
+	_, data := e.admin("GET", "/admin/log", nil)
+	if !strings.Contains(string(data), "wrong audience") {
+		t.Fatalf("the reason is not in the hub's log: %s", data)
+	}
+}
+
+// A lapsed lease alone changes nothing; a later attempt plus a lapsed lease
+// makes the earlier attempt's result lose.
+func TestLeaseIsEnforced(t *testing.T) {
+	e := startHub(t, "-lease", "300ms")
+	c := e.client(e.initCert())
+	raw := makeJob(t, e, "shell.yaml")
+	var job envelope.Job
+	json.Unmarshal(raw, &job)
+	e.admin("POST", "/admin/jobs", raw)
+	p1 := fmt.Sprintf("/v1/jobs/%s/%d", job.JobID, job.Attempt)
+	e.wantStatus(c, e.agent, "POST", p1+"/lease", nil, 200)
+	time.Sleep(400 * time.Millisecond) // the lease lapses
+
+	b, _ := loadBackend(filepath.Join(e.dir, "backend.json"))
+	var cfg agent.Config
+	cfgRaw, _ := os.ReadFile(filepath.Join(e.dir, "agent.json"))
+	json.Unmarshal(cfgRaw, &cfg)
+	mk := func(j envelope.Job) []byte {
+		rec, err := envelope.SealJob(j, encKeyID, b.AgentEncPub, []byte(`{"action":"shell","with":{"command":"echo"}}`), ed25519.NewKeyFromSeed(b.SignSeed))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec
+	}
+	result := func(attempt int) []byte {
+		rec, err := envelope.SealResult(envelope.Result{JobID: job.JobID, Attempt: attempt, Tenant: job.Tenant, AgentID: job.AgentID, Type: job.Type,
+			Version: 1, Status: "succeeded", StartedAt: time.Now().UTC(), FinishedAt: time.Now().UTC()}, job.ResultKey, []byte(`{}`), ed25519.NewKeyFromSeed(cfg.SignSeed))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec
+	}
+	// Lapsed but not replaced: the result is still accepted.
+	e.wantStatus(c, e.agent, "POST", p1+"/lease", nil, 200)
+	time.Sleep(400 * time.Millisecond)
+	// The backend now queues attempt 2.
+	j2 := job
+	j2.Attempt, j2.Signature = 2, nil
+	if code, body := e.admin("POST", "/admin/jobs", mk(j2)); code != 204 {
+		t.Fatal(code, string(body))
+	}
+	data := e.wantStatus(c, e.agent, "GET", "/v1/jobs/pending", nil, 200)
+	if strings.Contains(string(data), `"attempt":1`) || !strings.Contains(string(data), `"attempt":2`) {
+		t.Fatalf("a replaced attempt is still pending: %s", data)
+	}
+	e.wantStatus(c, e.agent, "POST", p1+"/lease", nil, 409)
+	e.wantStatus(c, e.agent, "POST", p1+"/result", result(1), 409) // lapsed and replaced: lease_lost
+	// The replacing attempt is fine.
+	p2 := fmt.Sprintf("/v1/jobs/%s/2", job.JobID)
+	e.wantStatus(c, e.agent, "POST", p2+"/result", result(2), 204)
 }

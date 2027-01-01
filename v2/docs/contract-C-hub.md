@@ -1,6 +1,6 @@
 # Stream C: choices
 
-Choices made where `BUILD-2.md` says nothing. The contract itself, with every route
+Choices made where `BUILD-2.md` says nothing. The wave-0 stream C contract notes (bundle rules) are in `contract-C.md`, unchanged. This file is for the hub work (stream C of `BUILD-2.md`). The contract itself, with every route
 and field marked fixed or proposed, is `agent-hub-api.md`.
 
 - Hub schemas are in `v2/schemas/hub/` with their own package (`hubschema`), not in

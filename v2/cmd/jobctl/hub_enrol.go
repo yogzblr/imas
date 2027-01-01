@@ -313,6 +313,10 @@ func (h *hub) enrol(w http.ResponseWriter, r *http.Request, _ *identity) {
 	}
 	var b enrolBody
 	json.Unmarshal(data, &b)
+	if err := checkRequestID(b.RequestID); err != nil {
+		apiError(w, 400, "bad_request", err.Error())
+		return
+	}
 	hash := sha256.Sum256(data)
 	h.mu.Lock()
 	if old := h.requests[b.RequestID]; old != nil {
@@ -350,7 +354,7 @@ func (h *hub) enrol(w http.ResponseWriter, r *http.Request, _ *identity) {
 			return
 		}
 		if h.acceptBinding {
-			level = "verified" // FAKE: the cloud signature is not checked
+			level = "verified-fake" // FAKE: only the nonce was checked; never the same word as a real check
 		}
 	}
 	uses := [2]string{c.Tenant, c.Jti}
@@ -520,7 +524,7 @@ func (h *hub) renew(w http.ResponseWriter, r *http.Request, mtls *identity) {
 		return
 	}
 	sig, _ := base64.StdEncoding.DecodeString(b.Signature)
-	msg := sha([]byte(fmt.Sprintf("%s\n%s\n%d\n%s", label, id.id, b.TS, hex.EncodeToString(sha(csr.Raw)))))
+	msg := sha([]byte(fmt.Sprintf("%s\n%s\n%s\n%d\n%s", label, id.tenant, id.id, b.TS, hex.EncodeToString(sha(csr.Raw)))))
 	if !ed25519.Verify(cur, msg, sig) {
 		apiError(w, 401, "bad_signature", "request is not signed with the current key")
 		return
@@ -559,7 +563,7 @@ func (h *hub) decommission(w http.ResponseWriter, r *http.Request, id *identity)
 	}
 	cur := h.sigKey(r.TLS.PeerCertificates[0])
 	sig, _ := base64.StdEncoding.DecodeString(b.Signature)
-	if !ed25519.Verify(cur, sha([]byte(fmt.Sprintf("decommission\n%s\n%d", b.AgentID, b.TS))), sig) {
+	if !ed25519.Verify(cur, sha([]byte(fmt.Sprintf("decommission\n%s\n%s\n%d", id.tenant, b.AgentID, b.TS))), sig) {
 		apiError(w, 401, "bad_signature", "bad signature")
 		return
 	}
@@ -579,4 +583,21 @@ func (h *hub) sigKey(c *x509.Certificate) ed25519.PublicKey {
 		return k
 	}
 	return ed25519.PublicKey(h.b.AgentSignPub)
+}
+
+// checkRequestID enforces the entropy rule of docs/agent-hub-api.md: at least
+// 16 bytes (128 bits) in base64url, and not plainly patterned.
+func checkRequestID(id string) error {
+	raw, err := base64.RawURLEncoding.DecodeString(id)
+	if err != nil || len(raw) < 16 {
+		return errors.New("request_id is not at least 16 bytes of base64url")
+	}
+	distinct := map[byte]bool{}
+	for i := 0; i < len(id); i++ {
+		distinct[id[i]] = true
+	}
+	if len(distinct) < 12 {
+		return errors.New("request_id does not look random")
+	}
+	return nil
 }

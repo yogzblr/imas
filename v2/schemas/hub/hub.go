@@ -77,7 +77,24 @@ func Validate(name string, data []byte) error {
 		return errors.New("not valid JSON")
 	}
 	if err := s.Validate(v); err != nil {
-		return fmt.Errorf("does not match %s: %v", name, err)
+		var invalid *jsonschema.ValidationError
+		if errors.As(err, &invalid) {
+			var where []string
+			describe(invalid, &where)
+			return fmt.Errorf("does not match %s: %s", name, strings.Join(where, "; "))
+		}
+		return err
 	}
 	return nil
+}
+
+// describe lists where a document fails and which rule, never the values.
+func describe(e *jsonschema.ValidationError, out *[]string) {
+	if len(e.Causes) > 0 {
+		for _, c := range e.Causes {
+			describe(c, out)
+		}
+		return
+	}
+	*out = append(*out, "/"+strings.Join(e.InstanceLocation, "/")+" fails "+strings.Join(e.ErrorKind.KeywordPath(), "/"))
 }

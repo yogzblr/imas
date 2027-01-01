@@ -169,6 +169,17 @@ func (h *hub) jobFor(id *identity, jobID, attempt string) (*jobRec, jobKey, bool
 	return rec, best, rec != nil
 }
 
+// superseded reports whether the backend has queued a later attempt of the
+// same job for the same agent. The caller holds mu.
+func (h *hub) superseded(k jobKey) bool {
+	for o := range h.jobs {
+		if o.tenant == k.tenant && o.agent == k.agent && o.job == k.job && o.attempt > k.attempt {
+			return true
+		}
+	}
+	return false
+}
+
 func (h *hub) agentMux() *http.ServeMux {
 	mux := http.NewServeMux()
 	const host = "agent"
@@ -185,7 +196,7 @@ func (h *hub) agentMux() *http.ServeMux {
 		now := h.nowLocked()
 		var keys []jobKey
 		for k, r := range h.jobs {
-			if k.tenant == id.tenant && k.agent == id.id && r.result == nil && r.exp.After(now) {
+			if k.tenant == id.tenant && k.agent == id.id && r.result == nil && r.exp.After(now) && !h.superseded(k) {
 				keys = append(keys, k)
 			}
 		}
@@ -216,21 +227,21 @@ func (h *hub) agentMux() *http.ServeMux {
 		w.Write(rec.raw)
 	})
 	h.route(mux, host, "POST /v1/jobs/{job_id}/{attempt}/lease", true, 1<<10, func(w http.ResponseWriter, r *http.Request, id *identity) {
-		rec, _, ok := h.jobFor(id, r.PathValue("job_id"), r.PathValue("attempt"))
+		rec, key, ok := h.jobFor(id, r.PathValue("job_id"), r.PathValue("attempt"))
 		if !ok {
 			apiError(w, 404, "not_found", "no such job")
 			return
 		}
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		if rec.result != nil {
-			apiError(w, 409, "lease_lost", "job already has a final result")
+		if rec.result != nil || h.superseded(key) {
+			apiError(w, 409, "lease_lost", "job has a final result or a later attempt")
 			return
 		}
 		rec.leaseUntil = h.nowLocked().Add(h.lease)
 		writeJSON2(w, 200, map[string]string{"lease_expires_at": rec.leaseUntil.UTC().Format(time.RFC3339)})
 	})
-	h.route(mux, host, "POST /v1/jobs/{job_id}/{attempt}/result", true, envelope.MaxRecord+4096, h.postResult)
+	h.route(mux, host, "POST /v1/jobs/{job_id}/{attempt}/result", true, envelope.MaxRecord, h.postResult)
 
 	h.route(mux, host, "GET /v1/agent/desired-version", true, 1<<10, func(w http.ResponseWriter, r *http.Request, id *identity) {
 		if h.updateFile == "" {
@@ -271,17 +282,24 @@ func (h *hub) postResult(w http.ResponseWriter, r *http.Request, id *identity) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if rec.result != nil {
+		// A final result is stored: the same record again is fine, anything
+		// else (another final result, or a "started") is not.
+		if res.Status != "started" && string(rec.result) == string(data) {
+			w.WriteHeader(204)
+		} else {
+			apiError(w, 409, "result_conflict", "a final result is already stored")
+		}
+		return
+	}
+	// The holder of a lapsed lease, replaced by a later attempt, loses.
+	if h.superseded(k) && !rec.leaseUntil.After(h.nowLocked()) {
+		apiError(w, 409, "lease_lost", "lease lapsed and a later attempt exists")
+		return
+	}
 	h.results = append(h.results, json.RawMessage(data))
 	if res.Status == "started" {
 		w.WriteHeader(204)
-		return
-	}
-	if rec.result != nil {
-		if string(rec.result) == string(data) {
-			w.WriteHeader(204)
-		} else {
-			apiError(w, 409, "result_conflict", "another final result is already stored")
-		}
 		return
 	}
 	rec.result = data
@@ -401,13 +419,20 @@ func (h *hub) health(w http.ResponseWriter, r *http.Request, id *identity) {
 		apiError(w, 401, "bad_signature", "health message does not verify")
 		return
 	}
+	var ts struct{ TS int64 }
+	json.Unmarshal(data, &ts)
 	facts, _ := canon.Marshal(doc["facts"])
 	if sum := sha256.Sum256(facts); hex.EncodeToString(sum[:]) != doc["facts_hash"] {
 		apiError(w, 400, "bad_request", "facts_hash is not SHA-256 of the canonical facts")
 		return
 	}
 	h.mu.Lock()
-	h.agents[agentKey{id.tenant, id.id}].health = data
-	h.mu.Unlock()
+	defer h.mu.Unlock()
+	rec := h.agents[agentKey{id.tenant, id.id}]
+	if ts.TS <= rec.healthTS {
+		apiError(w, 409, "stale_message", "ts is not newer than the last accepted health message")
+		return
+	}
+	rec.healthTS, rec.health = ts.TS, data
 	w.WriteHeader(204)
 }

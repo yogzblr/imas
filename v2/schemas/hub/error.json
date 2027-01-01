@@ -30,7 +30,8 @@
             "result_conflict",
             "bad_signature",
             "bad_proof",
-            "unknown_nonce"
+            "unknown_nonce",
+            "stale_message"
           ]
         },
         "message": {

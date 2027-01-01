@@ -5,6 +5,9 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "type": {
+      "const": "health.v1"
+    },
     "version": {
       "const": 1
     },
@@ -214,6 +217,7 @@
     }
   },
   "required": [
+    "type",
     "version",
     "agent_id",
     "ts",
