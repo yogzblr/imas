@@ -47,7 +47,7 @@ Narrower than it says:
   refused.
 - Some `goss` resource types are refused on Windows (`mount`, `kernel-param`: there
   is nothing of that kind on Windows to check, so a check for one is a mistake).
-  On Windows a `service` that does not exist fails the check, whatever it says.
+  A `service` that does not exist fails its `running` and `enabled` checks on every system, whatever they say.
 - A bundle may hold no link at all.
 - There is no `ssh` or `winrm` action: the agent ships no tool for reaching
   other hosts. A workflow that names one is refused before any step runs.

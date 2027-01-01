@@ -125,6 +125,12 @@ jobs:
         run: |
           command -v strace || sudo apt-get install -y strace
           scripts/faults.sh
+      # The misspelt-unit test skips without systemd; the runner has it.
+      - name: goss service must exist (systemd)
+        if: runner.os == 'Linux'
+        run: |
+          go test -count=1 -v -run TestServiceMustExist ./internal/actions/gossx | tee "$RUNNER_TEMP/svc.log"
+          grep -q -- "--- PASS: TestServiceMustExist " "$RUNNER_TEMP/svc.log" || { echo "TestServiceMustExist did not run and pass"; exit 1; }
       - name: go test
         if: runner.os == 'Windows'
         run: CGO_ENABLED=0 go test -count=1 ./...
@@ -229,7 +235,9 @@ jobs:
           "IMAS_TEST_OTELCOL=$t\otel\otelcol.exe" >> $env:GITHUB_ENV
           "IMAS_REQUIRE_COLLECTORS=1" >> $env:GITHUB_ENV
       - name: Check 7 against the real collectors
-        run: CGO_ENABLED=0 go test -count=1 -v -run TestRealCollectors ./internal/configsync/
+        run: |
+          CGO_ENABLED=0 go test -count=1 -v -run TestRealCollectors ./internal/configsync/ | tee "$RUNNER_TEMP/collectors.log"
+          grep -q -- "--- PASS: TestRealCollectors " "$RUNNER_TEMP/collectors.log" || { echo "TestRealCollectors did not run and pass"; exit 1; }
 
   # run_sql against SQL Server on Windows: Express, installed for this job.
   mssql-windows:
@@ -253,7 +261,12 @@ jobs:
       - name: run_sql tests
         env:
           CGO_ENABLED: "0"
-        run: go test -count=1 -v -run 'TestSQLServer|TestIRunSQLOtherDrivers/sqlserver' ./internal/actions/sqlx ./e2e
+        run: |
+          go test -count=1 -v -run 'TestSQLServer|TestIRunSQLOtherDrivers/sqlserver' ./internal/actions/sqlx ./e2e | tee "$RUNNER_TEMP/sql.log"
+          # A filter that matches nothing, or a skip, must not pass.
+          for t in TestSQLServer TestSQLServerErrorsDoNotEchoSecrets TestIRunSQLOtherDrivers/sqlserver; do
+            grep -q -- "--- PASS: $t " "$RUNNER_TEMP/sql.log" || { echo "$t did not run and pass"; exit 1; }
+          done
 
   # Every command of v2/README.md, as written there.
   readme:

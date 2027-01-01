@@ -40,7 +40,7 @@ printed `0.-1s`. Linux is
 | 1 | run_sql, PostgreSQL | pass | pass | real server |
 | 1 | run_sql, MySQL | pass | pass | MySQL installed on the runner for the job; see `progress/W.md` |
 | 1 | run_sql, SQL Server | pass (container, amd64) | pass (Express) | see `progress/W.md` |
-| 1 | goss | pass | pass | `port`, `package`, `service`, `mount`, `kernel-param` refused on Windows |
+| 1 | goss | pass | pass | `mount` and `kernel-param` refused on Windows; a missing service fails the check on both |
 | 1 | appdeploy run and plan | pass | pass | |
 | 1 | cancel | pass | pass | |
 | 1 | config, each collector | pass | pass | real collectors on Windows: CI job `Real collectors` |

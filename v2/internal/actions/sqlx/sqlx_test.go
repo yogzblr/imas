@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -226,6 +227,53 @@ func TestMySQL(t *testing.T) {
 	res, err := Run(context.Background(), Args{DSN: d, Query: "SELECT ? AS n, ? AS s", Params: []any{json.Number("7"), "x"}})
 	if err != nil || *res.RowCount != 1 || res.Rows[0]["s"] != "x" {
 		t.Fatalf("%v %+v", err, res)
+	}
+}
+
+// Against a real SQL Server: a refused login and a failed query must not echo
+// the password (the wrong one tried, or the real one), the parameter or the
+// DSN, in the error or in the action's response.
+func TestSQLServerErrorsDoNotEchoSecrets(t *testing.T) {
+	d := dsn(t, SQLServer)
+	u, err := url.Parse(d)
+	if err != nil || u.User == nil {
+		t.Skip("the DSN is not a URL with a user")
+	}
+	realPw, _ := u.User.Password()
+	const bad = "Wr0ngPw-not-the-real-one"
+	wrong := *u
+	wrong.User = url.UserPassword(u.User.Username(), bad)
+	const param = "param-secret-value"
+	cases := []struct {
+		name string
+		a    Args
+	}{
+		{"bad login", Args{DSN: wrong.String(), Query: "SELECT @p1", Params: []any{param}}},
+		{"bad query", Args{DSN: d, Query: "SELECT * FROM imas_no_such_table WHERE x = @p1", Params: []any{param}}},
+	}
+	for _, c := range cases {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		_, err := Run(ctx, c.a)
+		cancel()
+		if err == nil {
+			t.Errorf("%s: expected an error", c.name)
+			continue
+		}
+		for _, s := range []string{bad, realPw, param, c.a.DSN} {
+			if s != "" && strings.Contains(err.Error(), s) {
+				t.Errorf("%s: the error echoes a secret (%q): %v", c.name, s, err)
+			}
+		}
+		with, _ := json.Marshal(map[string]any{"dsn": c.a.DSN, "query": c.a.Query, "params": c.a.Params})
+		r := actions.Run(context.Background(), actions.Request{Action: "run_sql", With: with})
+		if r.ExitCode == 0 {
+			t.Errorf("%s: the action succeeded", c.name)
+		}
+		for _, s := range []string{bad, realPw, param} {
+			if s != "" && strings.Contains(r.Error, s) {
+				t.Errorf("%s: the response echoes a secret (%q): %s", c.name, s, r.Error)
+			}
+		}
 	}
 }
 

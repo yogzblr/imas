@@ -18,6 +18,20 @@ built a password-less S4U logon; it was removed.
   the agent reads the machine's uninstall keys only.
 - A service that does not exist fails the check (`no such service`) whatever it
   asserts. Before, `running: false` passed for a misspelt name.
+- The same on Linux and other Unix: `running` and `enabled` for a service that
+  does not exist are errors (`no such service`), so `service: {typo: {running:
+  false}}` fails, and a real stopped unit with `running: false` still passes.
+  With systemd, a service exists when its unit is loaded (`systemctl show -p
+  LoadState`, which systemd 219 answers; masked units exist; transient units
+  exist). On a host without systemd (upstart, SysV init, Alpine) goss's own
+  `Exists` is used (an init script or job of that name). If the manager cannot
+  be asked, the check fails with the reason, never passes.
+
+## Choices in CI
+
+MySQL Community for Windows comes from `choco install mysql`, unpinned, and only
+in CI as a test server. The collectors, SQL Server and systemd tests fail if
+they did not run and pass: the steps check the verbose log for their `PASS` lines.
 
 ## Real collectors on Windows
 
