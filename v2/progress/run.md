@@ -8,7 +8,7 @@ Integration branch: v2-agent2 (from origin/main ceb73bea). Plan: v2/BUILD-2.md.
 ## Waves
 | Wave | Streams | Status |
 |---|---|---|
-| 1 | H, W | launching |
+| 1 | H, W | running (both subagents started in worktrees) |
 | 2 | C | waiting |
 | 3 | E, J, U, F | waiting (needs contract approval) |
 | 4 | D | waiting |
